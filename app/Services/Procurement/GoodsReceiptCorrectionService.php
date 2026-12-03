@@ -128,6 +128,7 @@ class GoodsReceiptCorrectionService
             'expiry_date' => $change['expiry_date'] ?? $line->expiry_date,
             'manufacture_date' => array_key_exists('manufacture_date', $change) ? $change['manufacture_date'] : $line->manufacture_date,
         ]);
+        $this->reverify($line, $change, $userId);
         if ($line->isDirty('unit_cost') && ! $line->isDirty('uom_id') && $line->trade_price !== null) {
             // A keyed cost replaces the trade-price derivation.
             $line->trade_price = null;
@@ -216,6 +217,7 @@ class GoodsReceiptCorrectionService
                 'manufacture_date' => $line->manufacture_date,
                 'unit_cost' => $newGoods,
                 'landed_unit_cost' => $newLanded,
+                'verification_status' => $line->verification_status,
             ]);
         }
 
@@ -223,6 +225,45 @@ class GoodsReceiptCorrectionService
         $freightDelta = bcmul(bcsub($newBase, $oldBase, 4), $freightPerBase, 4);
 
         return [$inventoryDelta, $goodsDelta, $freightDelta];
+    }
+
+    /**
+     * A corrected batch number or expiry must still equal the supplier's
+     * delivery note and invoice (which the correction may also fix, when it
+     * was the document that was mis-keyed). Lines received before the check
+     * existed carry no document values and are left alone.
+     *
+     * @param  array<string, mixed>  $change
+     */
+    private function reverify(GoodsReceiptLine $line, array $change, int $userId): void
+    {
+        foreach (['dn_batch_number', 'dn_expiry_date', 'inv_batch_number', 'inv_expiry_date'] as $field) {
+            if (array_key_exists($field, $change)) {
+                $line->{$field} = $change[$field];
+            }
+        }
+        if ($line->dn_batch_number === null && $line->dn_expiry_date === null) {
+            return;
+        }
+
+        $detailChanged = $line->isDirty(['batch_number', 'expiry_date', 'dn_batch_number', 'dn_expiry_date', 'inv_batch_number', 'inv_expiry_date']);
+        if (! $detailChanged) {
+            // A quantity or cost correction leaves an overridden line's standing decision as it was.
+            return;
+        }
+
+        $result = app(ReceiptVerificationService::class)->compareLine($line);
+        if ($result['status'] === ReceiptVerificationService::MISMATCH) {
+            throw new GoodsReceiptCorrectionBlockedException("Line {$line->id}: batch {$line->batch_number} / expiry {$line->expiry_date?->toDateString()} does not match the supplier's delivery note or invoice. Correct the document values too if they were mis-keyed, otherwise the stock cannot carry this batch detail.");
+        }
+
+        // A reconciled correction replaces an earlier override: the record now agrees with the documents.
+        $line->fill(['verification_status' => ReceiptVerificationService::VERIFIED, 'verification_findings' => null]);
+        AuditLog::record('GRN_VERIFIED', 'goods_receipt', (string) $line->goods_receipt_id, [
+            'user_id' => $userId, 'reference' => $line->batch_number,
+            'after_json' => ['line_id' => $line->id, 'batch_number' => $line->batch_number, 'expiry_date' => $line->expiry_date?->toDateString(), 'dn_batch_number' => $line->dn_batch_number, 'dn_expiry_date' => $line->dn_expiry_date?->toDateString(), 'inv_batch_number' => $line->inv_batch_number, 'inv_expiry_date' => $line->inv_expiry_date?->toDateString(), 'via' => 'correction'],
+        ]);
+
     }
 
     /** A matched supplier invoice already billed some quantity; the receipt cannot fall below it. */

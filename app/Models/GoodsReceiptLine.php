@@ -14,6 +14,7 @@ class GoodsReceiptLine extends Model
         'goods_receipt_id', 'purchase_order_line_id', 'product_id', 'uom_id',
         'qty_ordered', 'qty_delivered', 'qty_accepted', 'qty_rejected', 'rejection_reason',
         'batch_number', 'expiry_date', 'manufacture_date', 'batch_id',
+        'dn_batch_number', 'dn_expiry_date', 'inv_batch_number', 'inv_expiry_date', 'verification_status', 'verification_findings', 'verification_override_reason', 'verification_override_by', 'verification_override_at',
         'brand_name', 'unit_cost', 'trade_price', 'discount_pct', 'tax_code_id', 'landed_unit_cost', 'temperature_on_arrival', 'coa_received',
     ];
 
@@ -32,6 +33,10 @@ class GoodsReceiptLine extends Model
             'landed_unit_cost' => 'decimal:4',
             'temperature_on_arrival' => 'decimal:2',
             'coa_received' => 'boolean',
+            'dn_expiry_date' => 'date:Y-m-d',
+            'inv_expiry_date' => 'date:Y-m-d',
+            'verification_findings' => 'array',
+            'verification_override_at' => 'datetime',
         ];
     }
 

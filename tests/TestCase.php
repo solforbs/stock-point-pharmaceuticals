@@ -41,4 +41,28 @@ abstract class TestCase extends BaseTestCase
 
         self::$migrated = true;
     }
+
+    /**
+     * Goods receipts now require the supplier's delivery-note batch and
+     * expiry per line. Tests about other things post receipts without them,
+     * so a missing delivery-note value is filled from the physical entry
+     * (a clean match). Tests of the check itself send every value explicitly.
+     *
+     * @param  string  $uri
+     * @param  array<string, mixed>  $data
+     * @param  array<string, string>  $headers
+     * @param  int  $options
+     */
+    public function postJson($uri, array $data = [], array $headers = [], $options = 0)
+    {
+        if (str_ends_with((string) $uri, '/api/goods-receipts') && isset($data['lines'])) {
+            $data['delivery_note_number'] ??= 'DN-TEST';
+            $data['lines'] = array_map(fn ($line) => $line + [
+                'dn_batch_number' => $line['batch_number'] ?? null,
+                'dn_expiry_date' => $line['expiry_date'] ?? null,
+            ], $data['lines']);
+        }
+
+        return parent::postJson($uri, $data, $headers, $options);
+    }
 }

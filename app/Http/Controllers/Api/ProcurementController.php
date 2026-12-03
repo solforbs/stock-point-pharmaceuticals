@@ -27,6 +27,7 @@ use App\Services\Procurement\GoodsReceiptCorrectionService;
 use App\Services\Procurement\GoodsReceiptService;
 use App\Services\Procurement\PurchaseOrderImportService;
 use App\Services\Procurement\PurchaseOrderImportValidationException;
+use App\Services\Procurement\ReceiptVerificationService;
 use App\Services\Procurement\SupplierPaymentService;
 use App\Services\Procurement\ThreeWayMatchService;
 use App\Services\Procurement\TradeTerms;
@@ -36,6 +37,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -385,7 +387,7 @@ class ProcurementController extends ApiController
     }
 
     /** POST /api/goods-receipts — lines mandatory; batch + expiry mandatory (Part 9.2). */
-    public function storeGoodsReceipt(Request $request, GoodsReceiptService $receipts, PriceListWriter $prices): JsonResponse
+    public function storeGoodsReceipt(Request $request, GoodsReceiptService $receipts, PriceListWriter $prices, ReceiptVerificationService $verifier): JsonResponse
     {
         $this->requirePermission($request, 'grn.create');
 
@@ -394,10 +396,16 @@ class ProcurementController extends ApiController
             'supplier_id' => ['required', 'uuid', TenantRules::exists('suppliers')],
             'store_id' => ['required', 'uuid', TenantRules::exists('stores')],
             'is_emergency' => ['nullable', 'boolean'],
+            'delivery_note_number' => ['required', 'string', 'max:100'],
+            'verification_override_reason' => ['nullable', 'string', 'min:5', 'max:500'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.purchase_order_line_id' => ['nullable', 'uuid', TenantRules::exists('purchase_order_lines')],
             'lines.*.product_id' => ['required', 'uuid', TenantRules::exists('products')],
             'lines.*.uom_id' => ['required', 'uuid', TenantRules::exists('units_of_measure')],
+            'lines.*.dn_batch_number' => ['required', 'string', 'max:100'],
+            'lines.*.dn_expiry_date' => ['required', 'date'],
+            'lines.*.inv_batch_number' => ['nullable', 'string', 'max:100'],
+            'lines.*.inv_expiry_date' => ['nullable', 'date'],
             'lines.*.qty_delivered' => ['required', 'numeric', 'min:0'],
             'lines.*.qty_accepted' => ['required', 'numeric', 'min:0'],
             'lines.*.qty_rejected' => ['nullable', 'numeric', 'min:0'],
@@ -444,10 +452,40 @@ class ProcurementController extends ApiController
             }
         }
 
+        // PPB traceability: what is printed on the physical product must equal the supplier's documents.
+        $checks = array_map(fn (array $line) => $verifier->compare(
+            ['batch_number' => $line['batch_number'], 'expiry_date' => $line['expiry_date']],
+            ['batch_number' => $line['dn_batch_number'], 'expiry_date' => $line['dn_expiry_date']],
+            ['batch_number' => $line['inv_batch_number'] ?? null, 'expiry_date' => $line['inv_expiry_date'] ?? null],
+        ), $data['lines']);
+        $mismatched = array_keys(array_filter($checks, fn (array $c) => $c['status'] === ReceiptVerificationService::MISMATCH));
+        $overrideReason = trim((string) ($data['verification_override_reason'] ?? ''));
+        $overriding = $mismatched !== [] && $overrideReason !== '';
+
+        if ($mismatched !== []) {
+            $findings = array_map(fn (int $i) => ['line' => $i + 1, 'product_id' => $data['lines'][$i]['product_id']] + $checks[$i], $mismatched);
+            if (! $overriding || ! $request->user()->can('grn.verify.override')) {
+                AuditLog::record($overriding ? 'GRN_VERIFICATION_OVERRIDE_DENIED' : 'GRN_VERIFICATION_BLOCKED', 'goods_receipt', (string) Str::uuid(), [
+                    'reference' => $data['delivery_note_number'], 'reason' => $overriding ? $overrideReason : null, 'after_json' => ['supplier_id' => $data['supplier_id'], 'findings' => $findings],
+                ]);
+                if ($overriding) {
+                    return $this->error('FORBIDDEN', "Receiving stock whose batch or expiry does not match the supplier's documents needs the 'grn.verify.override' permission.", 403);
+                }
+
+                return response()->json(['error' => [
+                    'code' => 'GRN_VERIFICATION_MISMATCH',
+                    'message' => "The batch number or expiry date on the product does not match the supplier's delivery note or invoice on line(s) ".implode(', ', array_column($findings, 'line')).'. Correct the entry, reject the line, or have a user with override rights post it with a reason; the stock is then held in quarantine.',
+                    'findings' => $findings,
+                ]], 422);
+            }
+        }
+
         $branchId = $this->branchId($request);
-        $receipt = DB::transaction(function () use ($data, $branchId, $request, $receipts, $prices) {
+        $receipt = DB::transaction(function () use ($data, $branchId, $request, $receipts, $prices, $checks, $overriding, $overrideReason) {
             $receipt = GoodsReceipt::create([
                 'doc_number' => $receipts->newDocNumber($branchId),
+                'delivery_note_number' => trim($data['delivery_note_number']),
+                'verification_status' => $overriding ? ReceiptVerificationService::OVERRIDDEN : ReceiptVerificationService::VERIFIED,
                 'purchase_order_id' => $data['purchase_order_id'] ?? null,
                 'supplier_id' => $data['supplier_id'],
                 'branch_id' => $branchId,
@@ -462,7 +500,7 @@ class ProcurementController extends ApiController
             $order = ! empty($data['purchase_order_id']) ? PurchaseOrder::with('lines')->find($data['purchase_order_id']) : null;
             $transportShares = $order ? $order->transportShares() : [];
 
-            foreach ($data['lines'] as $line) {
+            foreach ($data['lines'] as $i => $line) {
                 $poLine = ! empty($line['purchase_order_line_id']) ? PurchaseOrderLine::find($line['purchase_order_line_id']) : null;
                 $grnLine = GoodsReceiptLine::create([
                     'goods_receipt_id' => $receipt->id,
@@ -478,6 +516,15 @@ class ProcurementController extends ApiController
                     'brand_name' => isset($line['brand_name']) && trim($line['brand_name']) !== '' ? trim($line['brand_name']) : null,
                     'expiry_date' => $line['expiry_date'],
                     'manufacture_date' => $line['manufacture_date'] ?? null,
+                    'dn_batch_number' => $line['dn_batch_number'],
+                    'dn_expiry_date' => $line['dn_expiry_date'],
+                    'inv_batch_number' => $line['inv_batch_number'] ?? null,
+                    'inv_expiry_date' => $line['inv_expiry_date'] ?? null,
+                    'verification_status' => $checks[$i]['status'] === ReceiptVerificationService::MISMATCH ? ReceiptVerificationService::OVERRIDDEN : ReceiptVerificationService::VERIFIED,
+                    'verification_findings' => $checks[$i]['findings'] ?: null,
+                    'verification_override_reason' => $checks[$i]['status'] === ReceiptVerificationService::MISMATCH ? $overrideReason : null,
+                    'verification_override_by' => $checks[$i]['status'] === ReceiptVerificationService::MISMATCH ? $request->user()->id : null,
+                    'verification_override_at' => $checks[$i]['status'] === ReceiptVerificationService::MISMATCH ? now() : null,
                     'unit_cost' => $line['unit_cost'],
                     'trade_price' => $line['trade_price'],
                     'discount_pct' => $line['discount_pct'],
@@ -502,6 +549,19 @@ class ProcurementController extends ApiController
         });
 
         AuditLog::record('GRN_POSTED', 'goods_receipt', $receipt->id, ['reference' => $receipt->doc_number]);
+        AuditLog::record($overriding ? 'GRN_VERIFICATION_OVERRIDDEN' : 'GRN_VERIFIED', 'goods_receipt', $receipt->id, [
+            'reference' => $receipt->doc_number,
+            'reason' => $overriding ? $overrideReason : null,
+            'after_json' => [
+                'delivery_note_number' => $receipt->delivery_note_number,
+                'lines' => $receipt->lines->map(fn (GoodsReceiptLine $l) => [
+                    'batch_number' => $l->batch_number, 'expiry_date' => $l->expiry_date?->toDateString(),
+                    'dn_batch_number' => $l->dn_batch_number, 'dn_expiry_date' => $l->dn_expiry_date?->toDateString(),
+                    'inv_batch_number' => $l->inv_batch_number, 'inv_expiry_date' => $l->inv_expiry_date?->toDateString(),
+                    'status' => $l->verification_status, 'findings' => $l->verification_findings,
+                ])->all(),
+            ],
+        ]);
 
         return response()->json($receipt->load('lines.batch'), 201);
     }
@@ -667,6 +727,10 @@ class ProcurementController extends ApiController
             'lines.*.batch_number' => ['required', 'string', 'max:100'],
             'lines.*.expiry_date' => ['required', 'date'],
             'lines.*.manufacture_date' => ['nullable', 'date'],
+            'lines.*.dn_batch_number' => ['sometimes', 'string', 'max:100'],
+            'lines.*.dn_expiry_date' => ['sometimes', 'date'],
+            'lines.*.inv_batch_number' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'lines.*.inv_expiry_date' => ['sometimes', 'nullable', 'date'],
         ]);
 
         try {
@@ -769,6 +833,8 @@ class ProcurementController extends ApiController
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.purchase_order_line_id' => ['required', 'uuid', TenantRules::exists('purchase_order_lines')],
             'lines.*.product_id' => ['required', 'uuid', TenantRules::exists('products')],
+            'lines.*.batch_number' => ['nullable', 'required_with:lines.*.expiry_date', 'string', 'max:100'],
+            'lines.*.expiry_date' => ['nullable', 'required_with:lines.*.batch_number', 'date'],
             'lines.*.qty' => ['required', 'numeric', 'gt:0'],
             'lines.*.unit_price' => ['required', 'numeric', 'min:0'],
         ];
@@ -801,7 +867,22 @@ class ProcurementController extends ApiController
         $subtotal = '0.0000';
         foreach ($lines as $line) {
             $lineTotal = bcmul((string) $line['qty'], (string) $line['unit_price'], 4);
-            SupplierInvoiceLine::create(['supplier_invoice_id' => $invoice->id, 'line_total' => $lineTotal] + collect($line)->only(['purchase_order_line_id', 'product_id', 'qty', 'unit_price'])->all());
+            // Batch and expiry as printed on the invoice are checked against what was received.
+            $check = null;
+            if (! empty($line['batch_number'])) {
+                $received = GoodsReceiptLine::where('purchase_order_line_id', $line['purchase_order_line_id'])->with('goodsReceipt:id,status')->get();
+                $check = app(ReceiptVerificationService::class)->compareInvoiceLine($line['batch_number'], $line['expiry_date'] ?? null, $received);
+            }
+            $invoiceLine = SupplierInvoiceLine::create([
+                'supplier_invoice_id' => $invoice->id, 'line_total' => $lineTotal,
+                'verification_status' => $check['status'] ?? null, 'verification_findings' => ($check['findings'] ?? []) ?: null,
+            ] + collect($line)->only(['purchase_order_line_id', 'product_id', 'batch_number', 'expiry_date', 'qty', 'unit_price'])->all());
+            if ($check) {
+                AuditLog::record($check['status'] === ReceiptVerificationService::VERIFIED ? 'SUPPLIER_INVOICE_BATCH_VERIFIED' : 'SUPPLIER_INVOICE_BATCH_MISMATCH', 'supplier_invoice', $invoice->id, [
+                    'reference' => $invoice->invoice_number,
+                    'after_json' => ['line_id' => $invoiceLine->id, 'product_id' => $line['product_id'], 'batch_number' => $line['batch_number'], 'expiry_date' => $line['expiry_date'] ?? null, 'findings' => $check['findings']],
+                ]);
+            }
             $subtotal = bcadd($subtotal, $lineTotal, 4);
         }
         $transport = $matcher->transportFor($lines);

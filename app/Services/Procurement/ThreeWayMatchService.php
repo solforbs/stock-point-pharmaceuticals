@@ -79,7 +79,7 @@ class ThreeWayMatchService
      *     qty_ordered: string|null, qty_accepted: string|null, qty_invoiced: string,
      *     po_unit_price: string|null, invoice_unit_price: string,
      *     price_variance_per_unit: string|null, price_variance_pct: string|null, line_variance: string|null,
-     *     checks: array{po_linked: bool, supplier: bool|null, quantity: bool|null, price: bool|null},
+     *     checks: array{po_linked: bool, supplier: bool|null, quantity: bool|null, price: bool|null, batch_expiry: bool|null},
      *     failures: list<string>
      * }>
      */
@@ -103,7 +103,7 @@ class ThreeWayMatchService
                 'price_variance_per_unit' => null,
                 'price_variance_pct' => null,
                 'line_variance' => null,
-                'checks' => ['po_linked' => $poLine !== null, 'supplier' => null, 'quantity' => null, 'price' => null],
+                'checks' => ['po_linked' => $poLine !== null, 'supplier' => null, 'quantity' => null, 'price' => null, 'batch_expiry' => null],
                 'failures' => [],
             ];
 
@@ -154,6 +154,12 @@ class ThreeWayMatchService
             if (! $row['checks']['price']) {
                 $row['failures'][] = "Line {$line->id}: price variance {$priceDiffAbs}/unit ({$variancePct}%, KES {$lineVariance} on the line) exceeds tolerance "
                     .self::DEFAULT_PRICE_VARIANCE_PCT.'% / KES '.self::DEFAULT_PRICE_VARIANCE_ABS.'.';
+            }
+
+            // PPB traceability: the batch/expiry on the invoice must be what was received.
+            $row['checks']['batch_expiry'] = $line->verification_status === null ? null : $line->verification_status === 'VERIFIED';
+            if ($row['checks']['batch_expiry'] === false) {
+                $row['failures'][] = "Line {$line->id}: batch/expiry on the invoice ({$line->batch_number} / {$line->expiry_date?->toDateString()}) does not match the batch received — correct the invoice or the receipt.";
             }
 
             $rows[] = $row;

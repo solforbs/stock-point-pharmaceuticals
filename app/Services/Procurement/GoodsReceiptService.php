@@ -7,6 +7,7 @@ use App\Models\GoodsReceipt;
 use App\Models\NumberSequence;
 use App\Models\ProductBatch;
 use App\Services\Finance\JournalPoster;
+use App\Services\Inventory\BatchQualityService;
 use App\Services\Inventory\StockLedgerService;
 use Database\Seeders\ChartOfAccountsSeeder;
 use Illuminate\Support\Facades\Auth;
@@ -30,6 +31,7 @@ class GoodsReceiptService
     public function __construct(
         private readonly StockLedgerService $ledger,
         private readonly JournalPoster $journalPoster,
+        private readonly BatchQualityService $quality,
     ) {}
 
     public function post(GoodsReceipt $receipt): GoodsReceipt
@@ -61,6 +63,7 @@ class GoodsReceiptService
                     'unit_cost' => $line->unitCostBase(),
                     'landed_unit_cost' => $landedCostBase,
                     'status' => 'PENDING_QC',
+                    'verification_status' => $line->verification_status,
                 ]);
 
                 $line->update(['batch_id' => $batch->id]);
@@ -79,6 +82,12 @@ class GoodsReceiptService
                     'user_id' => $userId,
                     'branch_id' => $receipt->branch_id,
                 ]);
+
+                // Stock whose batch/expiry disagreed with the supplier's documents is held
+                // in quarantine until a person with release rights signs it off.
+                if ($line->verification_status === ReceiptVerificationService::OVERRIDDEN) {
+                    $this->quality->quarantine($batch, (int) $userId, 'Batch/expiry did not match the supplier documents: '.$line->verification_override_reason);
+                }
 
                 $inventoryValue = bcadd($inventoryValue, bcmul($qtyBase, $landedCostBase, 4), 4);
                 $freightPerBase = bcsub($landedCostBase, $line->unitCostBase(), 4);

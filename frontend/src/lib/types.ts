@@ -292,6 +292,7 @@ export type ProductBatch = {
   unit_cost?: Decimal
   landed_unit_cost?: Decimal
   status: string
+  verification_status?: 'VERIFIED' | 'OVERRIDDEN' | 'MISMATCH' | null
   qc_released_at: string | null
   qty_on_hand?: Decimal | null
   product?: NamedRef | null
@@ -714,6 +715,12 @@ export type GoodsReceiptLine = {
   brand_name?: string | null
   expiry_date: string
   manufacture_date?: string | null
+  dn_batch_number?: string | null
+  dn_expiry_date?: string | null
+  inv_batch_number?: string | null
+  inv_expiry_date?: string | null
+  verification_status?: 'VERIFIED' | 'OVERRIDDEN' | 'MISMATCH' | null
+  verification_override_reason?: string | null
   unit_cost: Decimal
   trade_price: Decimal | null
   discount_pct: Decimal | null
@@ -730,6 +737,8 @@ export type GoodsReceipt = {
   supplier_id: string
   store_id: string
   status: string
+  delivery_note_number?: string | null
+  verification_status?: 'VERIFIED' | 'OVERRIDDEN' | 'MISMATCH' | null
   is_emergency: boolean
   received_at: string | null
   created_at?: string
@@ -744,6 +753,9 @@ export type SupplierInvoiceLine = {
   id: string
   purchase_order_line_id: string
   product_id: string
+  batch_number?: string | null
+  expiry_date?: string | null
+  verification_status?: 'VERIFIED' | 'MISMATCH' | null
   qty: Decimal
   unit_price: Decimal
   line_total: Decimal

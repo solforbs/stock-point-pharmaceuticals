@@ -24,7 +24,7 @@ class PermissionSeeder extends Seeder
         'price.manage', 'price.simulate',
         'customer.credit.override',
         'requisition.view', 'requisition.create', 'requisition.approve',
-        'po.create', 'po.approve', 'grn.create', 'grn.correct', 'grn.qc.release', 'invoice.match',
+        'po.create', 'po.approve', 'grn.create', 'grn.correct', 'grn.verify.override', 'grn.qc.release', 'invoice.match',
         'rfq.view', 'rfq.manage', 'rfq.award',
         'return.create', 'return.post', 'supplier.return',
         'payment.record', 'petty.cash.manage',

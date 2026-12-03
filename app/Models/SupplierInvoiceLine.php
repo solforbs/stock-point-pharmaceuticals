@@ -10,11 +10,13 @@ class SupplierInvoiceLine extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['supplier_invoice_id', 'purchase_order_line_id', 'product_id', 'qty', 'unit_price', 'line_total'];
+    protected $fillable = ['supplier_invoice_id', 'purchase_order_line_id', 'product_id', 'batch_number', 'expiry_date', 'verification_status', 'verification_findings', 'qty', 'unit_price', 'line_total'];
 
     protected function casts(): array
     {
         return [
+            'expiry_date' => 'date:Y-m-d',
+            'verification_findings' => 'array',
             'qty' => 'decimal:4',
             'unit_price' => 'decimal:4',
             'line_total' => 'decimal:4',

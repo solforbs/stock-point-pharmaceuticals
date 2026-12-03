@@ -70,6 +70,7 @@ export function BatchDrawer({ id, onClose }: BatchDrawerProps) {
               { label: 'Manufactured', value: formatDate(b.manufacture_date) },
               { label: 'Supplier', value: b.supplier?.name ?? '—' },
               { label: 'Manufacturer ref', value: b.manufacturer_batch_ref ?? '—' },
+              { label: 'Supplier-document check', value: b.verification_status ? <StatusBadge status={b.verification_status} /> : 'Not checked' },
               { label: 'QC released', value: formatDateTime(b.qc_released_at) },
               ...(showCost ? [{ label: 'Unit / landed cost', value: <><MoneyCell value={b.unit_cost} /> / <MoneyCell value={b.landed_unit_cost} /></> }] : []),
               { label: 'Distributed (base)', value: <QtyCell value={b.distributed_base ?? '0'} /> },

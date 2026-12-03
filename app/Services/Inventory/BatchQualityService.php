@@ -26,6 +26,10 @@ class BatchQualityService
 
     public function release(ProductBatch $batch, int $userId, ?string $justification = null): ProductBatch
     {
+        if ($batch->verification_status === 'MISMATCH') {
+            throw new InvalidBatchTransitionException("Batch {$batch->batch_number} cannot be released: its batch number or expiry does not match the supplier's documents. Correct the goods receipt first.");
+        }
+
         return $this->transition($batch, 'RELEASED', $userId, $justification, [
             'qc_released_by' => $userId,
             'qc_released_at' => now(),

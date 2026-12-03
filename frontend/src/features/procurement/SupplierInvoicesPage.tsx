@@ -21,7 +21,7 @@ import type { MatchResult, Paginated, PurchaseOrder, SupplierInvoice } from '../
 import { SupplierInvoiceExcelButton } from './SupplierInvoiceExcelButton'
 
 /** transport_per_unit is the PO line's share of the order's transport. */
-type InvLine = { key: string; purchase_order_line_id: string; product_id: string; label: string; po_qty: string; po_price: string; qty: string; unit_price: string; transport_per_unit: number }
+type InvLine = { key: string; purchase_order_line_id: string; product_id: string; label: string; po_qty: string; po_price: string; batch_number: string; expiry_date: string; qty: string; unit_price: string; transport_per_unit: number }
 
 /** Part 9.4 — the invoice as the supplier sent it, then the three-way match. Only a match creates a payable. */
 export default function SupplierInvoicesPage() {
@@ -120,6 +120,7 @@ function InvoiceFormDrawer({ open, editing, onClose, onSaved }: { open: boolean;
       .map((l) => ({
         key: l.id, purchase_order_line_id: l.id, product_id: l.product_id, label: `${l.product?.name ?? l.product_id.slice(0, 8)} · ${l.uom?.code ?? ''}`,
         po_qty: l.qty_ordered, po_price: l.unit_price,
+        batch_number: billed.get(l.id)?.batch_number ?? '', expiry_date: billed.get(l.id)?.expiry_date ?? '',
         qty: String(Number(billed.get(l.id)?.qty ?? l.qty_ordered)), unit_price: String(Number(billed.get(l.id)?.unit_price ?? l.unit_price)),
         transport_per_unit: Number(l.transport_per_unit ?? 0),
       })))
@@ -137,7 +138,7 @@ function InvoiceFormDrawer({ open, editing, onClose, onSaved }: { open: boolean;
         invoice_number: invoiceNumber,
         invoice_date: invoiceDate,
         due_date: dueDate || null,
-        lines: lines.map((l) => ({ purchase_order_line_id: l.purchase_order_line_id, product_id: l.product_id, qty: l.qty, unit_price: l.unit_price })),
+        lines: lines.map((l) => ({ purchase_order_line_id: l.purchase_order_line_id, product_id: l.product_id, batch_number: l.batch_number.trim() || null, expiry_date: l.expiry_date || null, qty: l.qty, unit_price: l.unit_price })),
       }
       return editing ? apiPut<SupplierInvoice>(`/api/supplier-invoices/${editing.id}`, body) : apiPost<SupplierInvoice>('/api/supplier-invoices', body)
     },
@@ -154,7 +155,7 @@ function InvoiceFormDrawer({ open, editing, onClose, onSaved }: { open: boolean;
     },
   })
 
-  const valid = !!supplierId && !!invoiceNumber && !!invoiceDate && lines.length > 0 && lines.every((l) => l.purchase_order_line_id && Number(l.qty) > 0 && /^\d+(\.\d+)?$/.test(l.unit_price))
+  const valid = !!supplierId && !!invoiceNumber && !!invoiceDate && lines.length > 0 && lines.every((l) => l.purchase_order_line_id && !!l.batch_number.trim() === !!l.expiry_date && Number(l.qty) > 0 && /^\d+(\.\d+)?$/.test(l.unit_price))
 
   return (
     <Drawer open={open} onClose={onClose} title={editing ? `Edit ${editing.doc_number}` : 'Record supplier invoice'} width={880}>
@@ -179,7 +180,7 @@ function InvoiceFormDrawer({ open, editing, onClose, onSaved }: { open: boolean;
         {po.isError && <InlineError error={po.error} />}
         {lines.length > 0 ? (
           <table className="ui-table">
-            <thead><tr><th>PO line</th><th className="text-right">PO qty</th><th className="text-right">PO price</th><th>Invoiced qty</th><th>Invoiced price</th><th className="text-right">Line total</th><th /></tr></thead>
+            <thead><tr><th>PO line</th><th className="text-right">PO qty</th><th className="text-right">PO price</th><th>Invoiced qty</th><th>Invoiced price</th><th>Batch on invoice</th><th>Expiry on invoice</th><th className="text-right">Line total</th><th /></tr></thead>
             <tbody>
               {lines.map((l) => (
                 <tr key={l.key}>
@@ -188,6 +189,8 @@ function InvoiceFormDrawer({ open, editing, onClose, onSaved }: { open: boolean;
                   <td className="text-right"><MoneyCell value={l.po_price} muted /></td>
                   <td><input value={l.qty} onChange={(e) => setLines(lines.map((x) => (x.key === l.key ? { ...x, qty: e.target.value.replace(/[^\d.]/g, '') } : x)))} className="ui-input h-7 w-20 tabular text-right" /></td>
                   <td><input value={l.unit_price} onChange={(e) => setLines(lines.map((x) => (x.key === l.key ? { ...x, unit_price: e.target.value.replace(/[^\d.]/g, '') } : x)))} className={`ui-input h-7 w-24 tabular text-right ${l.unit_price && Number(l.unit_price) !== Number(l.po_price) ? '!border-amber-400' : ''}`} /></td>
+                  <td><input value={l.batch_number} onChange={(e) => setLines(lines.map((x) => (x.key === l.key ? { ...x, batch_number: e.target.value } : x)))} className="ui-input h-7 w-28 tabular" placeholder="Optional" title="Batch as printed on the invoice; checked against what was received" /></td>
+                  <td><input type="date" value={l.expiry_date} onChange={(e) => setLines(lines.map((x) => (x.key === l.key ? { ...x, expiry_date: e.target.value } : x)))} className="ui-input h-7 w-36" /></td>
                   <td className="text-right"><MoneyCell value={(Number(l.qty || 0) * Number(l.unit_price || 0)).toFixed(4)} muted /></td>
                   <td className="text-right"><Button size="sm" variant="ghost" onClick={() => setLines(lines.filter((x) => x.key !== l.key))} aria-label="Remove"><Trash2 size={13} /></Button></td>
                 </tr>
@@ -274,7 +277,7 @@ function InvoiceDrawer({ id, onClose }: { id: string | null; onClose: () => void
           )}
           <DescriptionList items={[{ label: 'Due', value: formatDate(i.due_date) }]} />
           <table className="ui-table">
-            <thead><tr><th>Product</th><th className="text-right">PO qty</th><th className="text-right">PO price</th><th className="text-right">Invoiced qty</th><th className="text-right">Invoiced price</th><th className="text-right">Variance / unit</th><th className="text-right">Line total</th></tr></thead>
+            <thead><tr><th>Product</th><th className="text-right">PO qty</th><th className="text-right">PO price</th><th className="text-right">Invoiced qty</th><th className="text-right">Invoiced price</th><th>Batch / expiry</th><th className="text-right">Variance / unit</th><th className="text-right">Line total</th></tr></thead>
             <tbody>
               {(i.lines ?? []).map((l) => {
                 const variance = l.purchase_order_line ? dSub(l.unit_price, l.purchase_order_line.unit_price) : null
@@ -285,6 +288,7 @@ function InvoiceDrawer({ id, onClose }: { id: string | null; onClose: () => void
                     <td className="text-right"><MoneyCell value={l.purchase_order_line?.unit_price ?? null} muted /></td>
                     <td className="text-right"><QtyCell value={l.qty} /></td>
                     <td className="text-right"><MoneyCell value={l.unit_price} /></td>
+                    <td className="text-xs tabular">{l.batch_number ? <>{l.batch_number} · {formatDate(l.expiry_date)} {l.verification_status && <StatusBadge status={l.verification_status} />}</> : '—'}</td>
                     <td className="text-right"><MoneyCell value={variance} className={variance && Number(variance) !== 0 ? 'font-bold' : ''} /></td>
                     <td className="text-right"><MoneyCell value={l.line_total} /></td>
                   </tr>
