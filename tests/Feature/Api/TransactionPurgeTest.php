@@ -26,7 +26,6 @@ class TransactionPurgeTest extends TestCase
         parent::setUp();
         $this->buildWorld();
         $this->grantPermissions(['sale.create', 'sale.view', 'stock.view']);
-        $this->user->forceFill(['is_platform_admin' => true])->save();
         $this->app->instance(BackupService::class, new class extends BackupService
         {
             protected function runDump(\Closure $write): void
@@ -61,6 +60,8 @@ class TransactionPurgeTest extends TestCase
         $this->assertSame(2, GoodsReceipt::count());
         $this->assertSame(1, Sale::count());
 
+        // The demo was run by the institution's staff; clearing it is for a system administrator, who belongs to no institution.
+        $this->user->forceFill(['is_platform_admin' => true])->save();
         $preview = collect($this->getJson("/api/platform/tenants/{$this->org->id}/transactions-since?since=".urlencode($since))
             ->assertOk()->json('documents'))->pluck('count', 'table');
         $this->assertSame(1, $preview['goods_receipts']);

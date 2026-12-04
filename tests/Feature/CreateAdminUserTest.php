@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Console\Commands\CreateAdminUser;
 use App\Models\AuditLog;
 use App\Models\Permission;
 use App\Models\User;
@@ -15,8 +14,8 @@ use Tests\TestCase;
 
 /**
  * Part 18.3 — the first administrator comes from the console, holds the
- * System Administrator role per branch, and only gets every permission
- * when that is asked for explicitly.
+ * System Administrator (a platform account with no institution), and an
+ * institution owner only when --full-access asks for one.
  */
 class CreateAdminUserTest extends TestCase
 {
@@ -30,7 +29,7 @@ class CreateAdminUserTest extends TestCase
         (new RoleSeeder)->run();
     }
 
-    public function test_it_creates_a_system_administrator_who_can_sign_in_but_cannot_post(): void
+    public function test_it_creates_a_platform_level_system_administrator_with_no_institution(): void
     {
         $this->artisan('user:create-admin', ['email' => 'Admin@Stockpoint.test', '--name' => 'Amina Admin', '--password' => 'a-long-enough-password'])
             ->expectsOutputToContain('Administrator admin@stockpoint.test created.')
@@ -39,22 +38,20 @@ class CreateAdminUserTest extends TestCase
         $admin = User::where('email', 'admin@stockpoint.test')->firstOrFail();
         $this->assertSame('admin', $admin->username);
         $this->assertTrue($admin->is_active);
+        $this->assertNull($admin->organisation_id);
+        $this->assertTrue($admin->is_platform_admin);
         $this->assertTrue(Hash::check('a-long-enough-password', $admin->password), 'stored as a hash, never in the clear');
-        $this->assertSame(1, AuditLog::where('action', 'USER_CREATED')->where('entity_id', (string) $admin->id)->count());
+        $this->assertSame(1, AuditLog::where('action', 'PLATFORM_ADMIN_CREATED')->where('entity_id', (string) $admin->id)->count());
 
         $this->postJson('/auth/login', ['email' => 'admin@stockpoint.test', 'password' => 'a-long-enough-password'])->assertOk();
-        $permissions = $this->getJson('/api/user')->assertOk()->assertJsonPath('active_branch.code', 'LDW')->json('permissions');
-        $this->assertEqualsCanonicalizing(RoleSeeder::ROLE_PERMISSIONS[CreateAdminUser::SYSTEM_ADMINISTRATOR], $permissions);
-
-        // No clinical or financial posting rights.
-        $this->postJson('/api/pricing/quote', ['sale_mode' => 'RETAIL', 'store_id' => $this->store->id, 'lines' => []])->assertStatus(403);
+        $this->getJson('/api/user')->assertOk()->assertJsonPath('organisation', null)->assertJsonPath('permissions', []);
         $this->getJson('/api/finance/trial-balance')->assertStatus(403);
     }
 
     public function test_full_access_grants_every_permission_in_the_branch(): void
     {
         $this->artisan('user:create-admin', ['email' => 'owner@stockpoint.test', '--password' => 'a-long-enough-password', '--branch' => ['LDW'], '--full-access' => true])
-            ->expectsOutputToContain('Super Administrator carries every permission')
+            ->expectsOutputToContain('Director carries every permission')
             ->assertSuccessful();
 
         $this->postJson('/auth/login', ['email' => 'owner@stockpoint.test', 'password' => 'a-long-enough-password'])->assertOk();
@@ -80,7 +77,7 @@ class CreateAdminUserTest extends TestCase
     {
         $this->artisan('user:create-admin', ['email' => 'cashier@example.test', '--password' => 'a-long-enough-password'])->assertFailed();
         $this->artisan('user:create-admin', ['email' => 'short@stockpoint.test', '--password' => 'short'])->assertFailed();
-        $this->artisan('user:create-admin', ['email' => 'lost@stockpoint.test', '--password' => 'a-long-enough-password', '--branch' => ['NOPE']])
+        $this->artisan('user:create-admin', ['email' => 'lost@stockpoint.test', '--password' => 'a-long-enough-password', '--branch' => ['NOPE'], '--full-access' => true])
             ->expectsOutputToContain('Unknown or inactive branch code: NOPE')->assertFailed();
 
         $this->assertSame(1, User::count(), 'only the fixture user exists');

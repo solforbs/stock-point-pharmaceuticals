@@ -116,7 +116,7 @@ if [ "$SKIP_TLS" != "1" ]; then
 fi
 
 echo "==> First administrator"
-sudo -u www-data php artisan user:create-admin "$ADMIN_EMAIL" --name="System Administrator" --full-access --no-interaction
+sudo -u www-data php artisan user:create-admin "$ADMIN_EMAIL" --name="System Administrator" --no-interaction
 
 cat <<DONE
 

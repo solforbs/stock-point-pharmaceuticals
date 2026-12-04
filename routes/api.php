@@ -75,11 +75,14 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth:sanctum', 'account.standing', 'branch.context', 'tenant.access'])->get('/user', function (Request $request) {
     $user = $request->user()->load('roles');
+    // The system administrator is platform-level: no institution, branch or
+    // institution permissions, whatever a legacy row still carries.
+    $isPlatformOnly = $user->is_platform_admin;
     $activeBranchId = $request->attributes->get('active_branch_id');
 
     // Every branch the user holds a role in, so the SPA can offer a branch
     // switch (X-Branch-Id) and knows which sale modes each branch trades in.
-    $branchIds = DB::table(config('permission.table_names.model_has_roles'))
+    $branchIds = $isPlatformOnly ? collect() : DB::table(config('permission.table_names.model_has_roles'))
         ->where('model_id', $user->getKey())->where('model_type', $user::class)
         ->whereNotNull('branch_id')->distinct()->pluck('branch_id');
     $branches = Branch::whereIn('id', $branchIds)->orderBy('code')->get()
@@ -94,17 +97,18 @@ Route::middleware(['auth:sanctum', 'account.standing', 'branch.context', 'tenant
         // Effective permissions (via roles, in the current branch context) —
         // not $user->permissions, which is direct grants only and is
         // normally empty since every permission here comes through a role.
-        'permissions' => $user->getAllPermissions()->pluck('name'),
+        'organisation_id' => $isPlatformOnly ? null : $user->organisation_id,
+        'permissions' => $isPlatformOnly ? [] : $user->getAllPermissions()->pluck('name'),
         // Which platform modules (HOSPITAL / LABORATORY / PHARMACY) this user
         // may enter — drives the module splash / direct-redirect after login.
-        'modules' => ModuleCatalogue::accessibleTo($user),
+        'modules' => $isPlatformOnly ? [] : ModuleCatalogue::accessibleTo($user),
         // logo_version changes on every upload, so the web app refetches the
         // logo (sidebar, browser tab icon) only when it actually changed.
-        'organisation' => $user->organisation ? $user->organisation->only(['id', 'name', 'legal_name']) + [
+        'organisation' => ! $isPlatformOnly && $user->organisation ? $user->organisation->only(['id', 'name', 'legal_name']) + [
             'logo_version' => ($logo = Organisation::whereKey($user->organisation_id)->value('logo_path')) ? substr(md5((string) $logo), 0, 12) : null,
         ] : null,
         // Drives the trial / lapsed banner and read-only mode in the web app.
-        'subscription' => $user->organisation ? (function ($organisation) {
+        'subscription' => ! $isPlatformOnly && $user->organisation ? (function ($organisation) {
             $current = $organisation->currentSubscription();
 
             return [
@@ -678,6 +682,8 @@ Route::middleware(['auth:sanctum', 'account.standing', 'platform'])->prefix('pla
     Route::get('/quote-requests', [PlatformController::class, 'quoteRequests']);
     Route::post('/quote-requests/{tenantRequest}/approve', [PlatformController::class, 'approveRequest']);
     Route::post('/quote-requests/{tenantRequest}/reject', [PlatformController::class, 'rejectRequest']);
+    Route::get('/administrators', [PlatformController::class, 'administrators']);
+    Route::get('/audit-log', [PlatformController::class, 'auditLog']);
     Route::get('/tenants', [PlatformController::class, 'tenants']);
     Route::post('/tenants', [PlatformController::class, 'storeTenant']);
     Route::get('/tenants/{organisation}', [PlatformController::class, 'tenant']);

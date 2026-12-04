@@ -15,7 +15,7 @@ use Symfony\Component\HttpFoundation\Response;
  * The institution is the signed-in user's own organisation: it becomes the
  * tenant context every tenant-owned model filters through, so nothing the
  * client sends can reach another institution's data. An account with no
- * institution (a platform account) is refused here, because running tenant
+ * institution, and any platform administrator, is refused here, because running tenant
  * endpoints without a tenant would mean running them unscoped.
  *
  * The branch is then Spatie Permission's "team" context, so role checks are
@@ -32,9 +32,12 @@ class ResolveActiveBranch
         $user = $request->user();
 
         if ($user) {
-            if (! $user->organisation_id) {
-                // A platform-only account may still load its own profile, so
-                // the web app can send it to the platform console.
+            // The system administrator oversees the platform and belongs to no
+            // institution; even a legacy account still carrying an
+            // organisation_id is treated as platform-only here.
+            if ($user->is_platform_admin || ! $user->organisation_id) {
+                // A platform account may still load its own profile, so the
+                // web app can send it to the platform console.
                 if ($user->is_platform_admin && $request->is('api/user')) {
                     $this->tenant->enterPlatform();
 
@@ -43,7 +46,9 @@ class ResolveActiveBranch
 
                 return response()->json(['error' => [
                     'code' => 'NO_INSTITUTION',
-                    'message' => 'This account does not belong to an institution, so it cannot open institution data.',
+                    'message' => $user->is_platform_admin
+                        ? 'The system administrator oversees the platform and cannot open institution data; use the platform console.'
+                        : 'This account does not belong to an institution, so it cannot open institution data.',
                     'details' => (object) [],
                 ]], 403);
             }

@@ -166,12 +166,6 @@ class DeploymentHttpTest extends TestCase
             $this->user->unsetRelation('roles')->unsetRelation('permissions');
         };
 
-        // Running the estate is not the same as replacing the code that runs it.
-        $assign(CreateAdminUser::SYSTEM_ADMINISTRATOR);
-        Sanctum::actingAs($this->user);
-        $this->getJson('/api/admin/deployments')->assertStatus(403);
-        $this->postJson('/api/admin/deployments')->assertStatus(403);
-
         $assign(CreateAdminUser::SUPER_ADMINISTRATOR);
         Sanctum::actingAs($this->user);
         // Owning an institution is not running the platform.

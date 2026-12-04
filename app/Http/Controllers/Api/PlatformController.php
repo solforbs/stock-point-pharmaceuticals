@@ -257,6 +257,30 @@ class PlatformController extends ApiController
             ->paginate($request->integer('per_page', 50)));
     }
 
+    // ---------------------------------------------------------------- System-wide administration
+
+    /** GET /api/platform/administrators — the system administrators (platform accounts, no institution). */
+    public function administrators(): JsonResponse
+    {
+        return response()->json(User::query()->where('is_platform_admin', true)->orderBy('name')
+            ->get(['id', 'name', 'email', 'username', 'is_active', 'last_login_at', 'created_at'])
+            ->map(fn (User $u) => $u->only(['id', 'name', 'email', 'username', 'is_active', 'last_login_at', 'created_at'])));
+    }
+
+    /**
+     * GET /api/platform/audit-log — the audit trail across every institution
+     * and the platform's own actions (organisation_id null), newest first.
+     */
+    public function auditLog(Request $request): JsonResponse
+    {
+        return response()->json(AuditLog::query()
+            ->when($request->filled('organisation_id'), fn ($q) => $q->where('organisation_id', $request->string('organisation_id')))
+            ->when($request->boolean('platform_only'), fn ($q) => $q->whereNull('organisation_id'))
+            ->when($request->filled('action'), fn ($q) => $q->where('action', $request->string('action')))
+            ->orderByDesc('occurred_at')
+            ->paginate(min($request->integer('per_page', 50), 200)));
+    }
+
     /**
      * @return array<string, mixed>
      */

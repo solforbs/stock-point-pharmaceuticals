@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Building2, CreditCard, DatabaseBackup, GitBranch, Inbox, LogOut, Plus, ShieldCheck, Tags, UserCog } from 'lucide-react'
+import { Activity, Building2, CreditCard, DatabaseBackup, GitBranch, Inbox, LogOut, Plus, ScrollText, ShieldCheck, Tags, UserCog, Users } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { DataTable, type Column } from '../../components/ui/DataTable'
 import { Drawer } from '../../components/ui/Drawer'
 import { ConfirmDialog } from '../../components/ui/Modal'
@@ -19,7 +19,7 @@ import { toast } from '../../lib/toast'
 import type { InvitationRow, Paginated, Plan, SubscriptionPaymentRow, TenantDetail, TenantRequestRow, TenantRow } from '../../lib/types'
 import { ACCESS_LABEL } from '../billing/accessState'
 
-type Tab = 'requests' | 'tenants' | 'plans' | 'payments' | 'deployments' | 'health' | 'backups' | 'account'
+type Tab = 'requests' | 'tenants' | 'plans' | 'payments' | 'administrators' | 'audit' | 'deployments' | 'health' | 'backups' | 'account'
 
 // Running the system itself: only system administrators reach this console.
 const DeploymentsPage = lazy(() => import('../admin/DeploymentsPage'))
@@ -32,6 +32,8 @@ const TABS: { key: Tab; label: string; icon: typeof Inbox }[] = [
   { key: 'tenants', label: 'Institutions', icon: Building2 },
   { key: 'plans', label: 'Plans', icon: Tags },
   { key: 'payments', label: 'Payments', icon: CreditCard },
+  { key: 'administrators', label: 'Administrators', icon: Users },
+  { key: 'audit', label: 'Audit log', icon: ScrollText },
   { key: 'deployments', label: 'CI/CD & Deployments', icon: GitBranch },
   { key: 'health', label: 'System health', icon: Activity },
   { key: 'backups', label: 'Backups', icon: DatabaseBackup },
@@ -69,9 +71,6 @@ export default function PlatformPage() {
           <div className="text-[11px] text-slate-500">{user?.name}</div>
         </div>
         <div className="ml-auto flex items-center gap-2">
-          {user?.organisation && (
-            <Link to="/dashboard" className="text-xs font-semibold text-blue-600 hover:underline">Open {user.organisation.name}</Link>
-          )}
           <Button size="sm" onClick={() => logout.mutate()}><LogOut size={13} className="mr-1" /> Sign out</Button>
         </div>
       </header>
@@ -93,6 +92,8 @@ export default function PlatformPage() {
         {tab === 'tenants' && <TenantsTab />}
         {tab === 'plans' && <PlansTab />}
         {tab === 'payments' && <PaymentsTab />}
+        {tab === 'administrators' && <AdministratorsTab />}
+        {tab === 'audit' && <AuditTab />}
         <Suspense fallback={<LoadingSkeleton />}>
           {tab === 'deployments' && <DeploymentsPage />}
           {tab === 'health' && <SystemHealthPage />}
@@ -531,6 +532,62 @@ function PaymentsTab() {
       </FilterBar>
       <div className="ui-card">
         <DataTable columns={paymentColumns(true)} rows={list.data?.data} rowKey={(p) => p.id} isLoading={list.isLoading} error={list.error} onRetry={() => list.refetch()} emptyTitle="No payments yet" />
+        <Pagination page={list.data} onPage={setPage} />
+      </div>
+    </>
+  )
+}
+
+type AdministratorRow = { id: string; name: string; email: string; username: string; is_active: boolean; last_login_at: string | null }
+
+/** The system administrators: platform accounts that belong to no institution. */
+function AdministratorsTab() {
+  const list = useQuery({ queryKey: ['platform', 'administrators'], queryFn: () => apiGet<AdministratorRow[]>('/api/platform/administrators') })
+  const columns: Column<AdministratorRow>[] = [
+    { key: 'name', header: 'Name', render: (a) => a.name },
+    { key: 'email', header: 'Email', render: (a) => a.email },
+    { key: 'username', header: 'Username', render: (a) => a.username },
+    { key: 'last', header: 'Last sign-in', render: (a) => (a.last_login_at ? formatDateTime(a.last_login_at) : '—') },
+    { key: 'status', header: 'Status', render: (a) => <StatusBadge status={a.is_active ? 'ACTIVE' : 'DISABLED'} tone={a.is_active ? 'green' : 'red'} /> },
+  ]
+  return (
+    <div className="ui-card">
+      <DataTable columns={columns} rows={list.data} rowKey={(a) => a.id} isLoading={list.isLoading} error={list.error} onRetry={() => list.refetch()} emptyTitle="No system administrators" />
+      <p className="px-4 py-3 text-xs text-slate-500">System administrators belong to no institution. Add one on the server with <span className="font-mono">php artisan user:create-admin</span>.</p>
+    </div>
+  )
+}
+
+type AuditRow = { id: string; occurred_at: string; username_snapshot: string | null; action: string; entity_type: string; reference: string | null; organisation_id: string | null }
+
+/** The audit trail across every institution plus the platform's own actions. */
+function AuditTab() {
+  const [page, setPage] = useState(1)
+  const [platformOnly, setPlatformOnly] = useState(false)
+  const list = useQuery({
+    queryKey: ['platform', 'audit', platformOnly, page],
+    queryFn: () => apiGet<Paginated<AuditRow>>('/api/platform/audit-log', { page, platform_only: platformOnly ? 1 : undefined }),
+    placeholderData: (prev) => prev,
+  })
+  const columns: Column<AuditRow>[] = [
+    { key: 'when', header: 'When', render: (r) => formatDateTime(r.occurred_at) },
+    { key: 'who', header: 'Who', render: (r) => r.username_snapshot ?? '—' },
+    { key: 'action', header: 'Action', render: (r) => titleCase(r.action) },
+    { key: 'entity', header: 'Record', render: (r) => `${titleCase(r.entity_type)}${r.reference ? ` · ${r.reference}` : ''}` },
+    { key: 'scope', header: 'Scope', render: (r) => (r.organisation_id ? 'Institution' : 'Platform') },
+  ]
+  return (
+    <>
+      <FilterBar>
+        <Field label="Show">
+          <Select value={platformOnly ? 'platform' : 'all'} onChange={(e) => { setPlatformOnly(e.target.value === 'platform'); setPage(1) }}>
+            <option value="all">Everything</option>
+            <option value="platform">Platform actions only</option>
+          </Select>
+        </Field>
+      </FilterBar>
+      <div className="ui-card">
+        <DataTable columns={columns} rows={list.data?.data} rowKey={(r) => r.id} isLoading={list.isLoading} error={list.error} onRetry={() => list.refetch()} emptyTitle="No audit entries" />
         <Pagination page={list.data} onPage={setPage} />
       </div>
     </>

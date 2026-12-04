@@ -17,14 +17,17 @@ use Spatie\Permission\PermissionRegistrar;
 
 /**
  * Part 18.3 — the first account has to come from somewhere other than the
- * application it administers. This creates a user holding the blueprint's
- * "System Administrator" role (users, settings, audit log — no clinical or
- * financial posting rights) in the chosen branches.
+ * application it administers.
  *
- * --full-access additionally grants a "Super Administrator" role that
- * carries every permission. That deliberately bypasses separation of
- * duties: it exists for initial setup and development, and should be
- * removed from real people before go-live.
+ * By default this creates the System Administrator: a platform-level account
+ * that belongs to no institution and no branch, holds no institution role and
+ * signs in to the platform console (/platform). It oversees the system; it
+ * never opens an institution's pharmacy, hospital or laboratory data.
+ *
+ * --full-access instead bootstraps an institution's owner (the Director, with
+ * every permission) in the chosen branches. That deliberately bypasses
+ * separation of duties: it exists for initial setup and development, and
+ * should be removed from real people before go-live.
  */
 class CreateAdminUser extends Command
 {
@@ -45,15 +48,24 @@ class CreateAdminUser extends Command
         {--name= : Display name (defaults to "System Administrator")}
         {--username= : Username (defaults to the part of the email before @)}
         {--password= : Password, at least 12 characters (a strong one is generated and shown once when omitted)}
-        {--branch=* : Branch code(s) to grant access to (defaults to every active branch)}
-        {--full-access : Also grant the Super Administrator role carrying every permission (setup and development only)}
-        {--organisation= : The institution (organisation id or exact name); required once more than one exists}
-        {--platform : Also make the account a platform administrator (backups, deployment, shared reference data)}';
+        {--branch=* : With --full-access: branch code(s) to grant access to (defaults to every active branch)}
+        {--full-access : Create an institution owner (Director, every permission) instead of a platform administrator (setup and development only)}
+        {--organisation= : With --full-access: the institution (organisation id or exact name); required once more than one exists}';
 
-    protected $description = 'Create an administrator account and assign its roles per branch (Part 18.3)';
+    protected $description = 'Create the System Administrator (a platform account with no institution), or with --full-access an institution owner (Part 18.3)';
 
     public function handle(TenantContext $tenant): int
     {
+        if (! $this->option('full-access')) {
+            if ($this->option('organisation') || array_filter((array) $this->option('branch'))) {
+                $this->error('The System Administrator belongs to no institution or branch. To create an institution owner, add --full-access.');
+
+                return self::FAILURE;
+            }
+
+            return $this->createPlatformAdministrator();
+        }
+
         $organisation = $this->resolveOrganisation();
         if (! $organisation) {
             return self::FAILURE;
@@ -61,6 +73,62 @@ class CreateAdminUser extends Command
 
         // Everything below happens inside the one institution.
         return $tenant->run($organisation->id, fn () => $this->createIn($organisation));
+    }
+
+    private function createPlatformAdministrator(): int
+    {
+        $email = Str::lower(trim((string) $this->argument('email')));
+        $username = (string) ($this->option('username') ?: Str::before($email, '@'));
+        $generated = ! $this->option('password');
+        $password = $generated ? Str::password(20, symbols: false) : (string) $this->option('password');
+
+        $validator = Validator::make(
+            ['email' => $email, 'username' => $username, 'password' => $password],
+            [
+                'email' => ['required', 'email', 'unique:users,email'],
+                'username' => ['required', 'string', 'max:50', 'unique:users,username'],
+                'password' => ['required', 'string', 'min:12'],
+            ],
+        );
+        if ($validator->fails()) {
+            foreach ($validator->errors()->all() as $message) {
+                $this->error($message);
+            }
+
+            return self::FAILURE;
+        }
+
+        $user = User::create([
+            'name' => (string) ($this->option('name') ?: 'System Administrator'),
+            'username' => $username,
+            'email' => $email,
+            'password' => $password,
+        ]);
+        $user->forceFill([
+            'organisation_id' => null,
+            'is_platform_admin' => true,
+            'is_active' => true,
+            'email_verified_at' => now(),
+        ])->save();
+        AuditLog::record('PLATFORM_ADMIN_CREATED', 'user', (string) $user->id, [
+            'reference' => $user->email,
+            'reason' => 'Created from the console (user:create-admin)',
+        ]);
+
+        $this->info("Administrator {$user->email} created.");
+        $this->table(['Field', 'Value'], [
+            ['Institution', '(none — platform level)'],
+            ['Name', $user->name],
+            ['Email', $user->email],
+            ['Username', $user->username],
+            ['Password', $generated ? $password : '(as supplied)'],
+            ['Home', '/platform'],
+        ]);
+        if ($generated) {
+            $this->warn('The password is shown once and stored only as a hash. Change it after the first sign-in.');
+        }
+
+        return self::SUCCESS;
     }
 
     private function resolveOrganisation(): ?Organisation
@@ -117,18 +185,11 @@ class CreateAdminUser extends Command
             return self::FAILURE;
         }
 
-        $sysAdmin = Role::where('name', self::SYSTEM_ADMINISTRATOR)->where('guard_name', 'web')->whereNull('branch_id')->first();
-        if (! $sysAdmin) {
-            $this->error('The "'.self::SYSTEM_ADMINISTRATOR.'" role does not exist; run the PermissionSeeder and RoleSeeder first.');
-
-            return self::FAILURE;
-        }
-
         $registrar = app(PermissionRegistrar::class);
 
-        $user = DB::transaction(function () use ($email, $username, $password, $branches, $sysAdmin, $registrar, $organisation) {
+        $user = DB::transaction(function () use ($email, $username, $password, $branches, $registrar, $organisation) {
             $user = User::create([
-                'name' => (string) ($this->option('name') ?: 'System Administrator'),
+                'name' => (string) ($this->option('name') ?: 'Director'),
                 'username' => $username,
                 'email' => $email,
                 'password' => $password,
@@ -137,16 +198,13 @@ class CreateAdminUser extends Command
                 'organisation_id' => $organisation->id,
                 'is_active' => true,
                 'email_verified_at' => now(),
-                'is_platform_admin' => (bool) $this->option('platform'),
+                'is_platform_admin' => false,
             ])->save();
 
-            $roles = [$sysAdmin];
-            if ($this->option('full-access')) {
-                $registrar->setPermissionsTeamId(null);
-                $super = Role::firstOrCreate(['organisation_id' => $organisation->id, 'name' => self::SUPER_ADMINISTRATOR, 'guard_name' => 'web', 'branch_id' => null]);
-                $super->syncPermissions(Permission::where('guard_name', 'web')->get());
-                $roles[] = $super;
-            }
+            $registrar->setPermissionsTeamId(null);
+            $owner = Role::firstOrCreate(['organisation_id' => $organisation->id, 'name' => self::SUPER_ADMINISTRATOR, 'guard_name' => 'web', 'branch_id' => null]);
+            $owner->syncPermissions(Permission::where('guard_name', 'web')->get());
+            $roles = [$owner];
 
             // Role definitions are global; the assignment is per branch (Part 18.2).
             foreach ($branches as $branch) {
@@ -173,14 +231,12 @@ class CreateAdminUser extends Command
             ['Username', $user->username],
             ['Password', $generated ? $password : '(as supplied)'],
             ['Branches', $branches->pluck('code')->implode(', ')],
-            ['Roles', $this->option('full-access') ? self::SYSTEM_ADMINISTRATOR.', '.self::SUPER_ADMINISTRATOR : self::SYSTEM_ADMINISTRATOR],
+            ['Roles', self::SUPER_ADMINISTRATOR],
         ]);
         if ($generated) {
             $this->warn('The password is shown once and stored only as a hash. Change it after the first sign-in.');
         }
-        if ($this->option('full-access')) {
-            $this->warn('Super Administrator carries every permission and bypasses separation of duties. Remove it from real people before go-live.');
-        }
+        $this->warn('Director carries every permission and bypasses separation of duties. Remove it from real people before go-live.');
 
         return self::SUCCESS;
     }

@@ -62,7 +62,7 @@ export default function Login() {
     queryClient.setQueryData(['auth', 'user'], data)
     // A deep link wins; otherwise the module rule decides: no modules →
     // denied, one module → its dashboard, several → the module splash.
-    if (!data.organisation && data.is_platform_admin) navigate('/platform')
+    if (data.is_platform_admin) navigate('/platform')
     else navigate(returnTo ?? postLoginTarget(data))
   }
 

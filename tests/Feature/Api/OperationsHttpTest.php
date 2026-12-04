@@ -183,10 +183,13 @@ class OperationsHttpTest extends TestCase
 
         // The last system administrator cannot be removed; another one first.
         $this->artisan('platform:admin', ['email' => 'sysadmin@example.test', '--revoke' => true])->assertFailed();
-        $this->artisan('platform:admin', ['email' => $this->user->email])->assertSuccessful();
-        $this->assertTrue($this->user->fresh()->is_platform_admin);
-        $this->artisan('platform:admin', ['email' => $this->user->email, '--revoke' => true])->assertSuccessful();
+        // An institution's staff account can never become a system administrator.
+        $this->artisan('platform:admin', ['email' => $this->user->email])->assertFailed();
         $this->assertFalse($this->user->fresh()->is_platform_admin);
+
+        $this->artisan('platform:admin', ['email' => 'second@example.test'])->assertSuccessful();
+        $this->artisan('platform:admin', ['email' => 'sysadmin@example.test', '--revoke' => true])->assertSuccessful();
+        $this->assertFalse($admin->fresh()->is_platform_admin);
     }
 
     public function test_running_the_system_is_for_system_administrators_only(): void
@@ -218,6 +221,8 @@ class OperationsHttpTest extends TestCase
     {
         $this->revokeAllRoles();
         $this->grantPermissions(['sale.view'], 'Supervisor');
+        // The sync centre is the institution's own: a system administrator belongs to none.
+        $this->user->forceFill(['is_platform_admin' => false])->save();
 
         $this->receive('L1', now()->addYear()->toDateString(), '2000', '2.0000');
         $this->checkout([$this->saleLine('BOX', '1', '500.0000')], [['method' => 'CASH', 'amount' => '500.0000']], ['terminal_id' => 'TILL-1']);

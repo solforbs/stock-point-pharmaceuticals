@@ -22,8 +22,8 @@ export default function ProtectedRoute({ children }: { children: ReactNode }) {
     return location.pathname === '/change-password' ? children : <Navigate to="/change-password" replace />
   }
 
-  // A platform-only account belongs to no institution: its home is the console.
-  if (!user.organisation && user.is_platform_admin && location.pathname !== '/platform') {
+  // The system administrator belongs to no institution: its home is the console.
+  if (user.is_platform_admin && location.pathname !== '/platform') {
     return <Navigate to="/platform" replace />
   }
 

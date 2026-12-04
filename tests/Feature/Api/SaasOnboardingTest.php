@@ -167,6 +167,7 @@ class SaasOnboardingTest extends TestCase
     public function test_a_lapsed_institution_is_read_only_and_can_still_pay(): void
     {
         $this->grantPermissions(['product.view', 'product.create', 'admin.settings']);
+        $this->user->forceFill(['is_platform_admin' => false])->save();
         $this->org->forceFill(['is_complimentary' => false, 'trial_ends_at' => now()->subDay()])->save();
         Sanctum::actingAs($this->user);
 
@@ -182,12 +183,16 @@ class SaasOnboardingTest extends TestCase
         $this->grantPermissions(['product.view', 'admin.settings']);
         Sanctum::actingAs($this->user);
         $this->postJson("/api/platform/tenants/{$this->org->id}/suspend", ['reason' => 'Unpaid invoice'])->assertOk()->assertJsonPath('access_state', 'SUSPENDED');
+        // From here on, the institution's own staff (a system administrator belongs to no institution).
+        $this->user->forceFill(['is_platform_admin' => false])->save();
 
         $this->getJson('/api/products')->assertForbidden()->assertJsonPath('error.code', 'INSTITUTION_SUSPENDED');
         $this->getJson('/api/user')->assertOk()->assertJsonPath('subscription.access_state', 'SUSPENDED');
         $this->getJson('/api/billing')->assertOk()->assertJsonPath('suspension_reason', 'Unpaid invoice');
 
+        $this->user->forceFill(['is_platform_admin' => true])->save();
         $this->postJson("/api/platform/tenants/{$this->org->id}/reactivate")->assertOk()->assertJsonPath('access_state', 'ACTIVE');
+        $this->user->forceFill(['is_platform_admin' => false])->save();
         $this->getJson('/api/products')->assertOk();
     }
 

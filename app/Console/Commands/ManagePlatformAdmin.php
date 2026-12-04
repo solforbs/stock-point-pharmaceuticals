@@ -16,8 +16,9 @@ use Illuminate\Support\Str;
  *
  *   php artisan platform:admin admin@example.com --name="System Administrator"
  *       creates a platform-only account (no institution, no institution role)
- *       and prints its one-time password; on an existing account it grants
- *       system-administrator rights.
+ *       and prints its one-time password; on an existing institution-less
+ *       account it grants system-administrator rights. An account that
+ *       belongs to an institution is refused.
  *   php artisan platform:admin director@example.com --revoke
  *       takes system-administrator rights away (the account keeps its
  *       institution role).
@@ -36,7 +37,7 @@ class ManagePlatformAdmin extends Command
     {
         if ($this->option('list')) {
             $this->table(['Name', 'Email', 'Institution', 'Active'], User::query()->where('is_platform_admin', true)->orderBy('name')->get()
-                ->map(fn (User $u) => [$u->name, $u->email, $u->organisation_id ? 'yes (also institution staff)' : 'none (platform only)', $u->is_active ? 'yes' : 'no'])->all());
+                ->map(fn (User $u) => [$u->name, $u->email, $u->organisation_id ? 'legacy: still attached (see migration notes)' : 'none (platform only)', $u->is_active ? 'yes' : 'no'])->all());
 
             return self::SUCCESS;
         }
@@ -63,12 +64,14 @@ class ManagePlatformAdmin extends Command
         }
 
         if ($user) {
+            if ($user->organisation_id) {
+                $this->error('This account belongs to an institution. The system administrator belongs to none: create a separate platform account with a different email instead.');
+
+                return self::FAILURE;
+            }
             $user->forceFill(['is_platform_admin' => true])->save();
             AuditLog::record('PLATFORM_ADMIN_GRANTED', 'user', (string) $user->id, ['reference' => $user->email]);
             $this->info("{$email} is now a system administrator.");
-            if ($user->organisation_id) {
-                $this->warn('This account also belongs to an institution. To keep running the system apart from running the business, prefer a separate platform-only account.');
-            }
 
             return self::SUCCESS;
         }
