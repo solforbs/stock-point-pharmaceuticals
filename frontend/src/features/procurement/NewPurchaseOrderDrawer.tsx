@@ -37,6 +37,9 @@ export interface NewPurchaseOrderDrawerProps {
   title?: string
   subtitle?: string
   submitLabel?: string
+  /** Amending an approved or sent order: why, recorded in the audit log. Shown only when given. */
+  reason?: string
+  setReason?: (value: string) => void
 }
 
 export function NewPurchaseOrderDrawer({
@@ -57,6 +60,8 @@ export function NewPurchaseOrderDrawer({
   title = 'Create Purchase Order',
   subtitle = 'Issue formal supplier order with locked purchase prices and UOM conversion',
   submitLabel = 'Create Purchase Order',
+  reason = '',
+  setReason,
 }: NewPurchaseOrderDrawerProps) {
   const validLines =
     lines.length > 0 &&
@@ -98,6 +103,11 @@ export function NewPurchaseOrderDrawer({
             {setTransportCost && (
               <Field label="Transport cost (KES)" hint="Shared across the lines by value; each product's landed price includes its share.">
                 <Input inputMode="decimal" placeholder="0.00" className="tabular text-right" value={transportCost} onChange={(e) => setTransportCost(decimalInput(e.target.value))} />
+              </Field>
+            )}
+            {setReason && (
+              <Field label="Reason for the change" required className="sm:col-span-2" hint="The order goes back to draft and must be approved (and sent) again.">
+                <Input value={reason} maxLength={255} onChange={(e) => setReason(e.target.value)} />
               </Field>
             )}
           </div>
@@ -259,7 +269,7 @@ export function NewPurchaseOrderDrawer({
           onSubmit={onSubmit}
           submitLabel={submitLabel}
           isSubmitting={isSubmitting}
-          disabled={!supplierId || !validLines}
+          disabled={!supplierId || !validLines || (!!setReason && reason.trim().length < 5)}
         />
       </div>
     </Drawer>

@@ -196,24 +196,31 @@ class ProcurementController extends ApiController
     }
 
     /**
-     * PATCH /api/purchase-orders/{po} — a draft (keyed by hand or
-     * imported) can be amended in full before it is approved: supplier,
-     * expected date and lines. After approval the order is a commitment
-     * and only the approve → send flow may touch it.
+     * PATCH /api/purchase-orders/{po} — an order can be amended in full
+     * (supplier, expected date, transport, lines) until goods arrive. A draft
+     * is edited freely; an approved or sent order is a commitment, so editing
+     * it needs a reason and sends it back to DRAFT for re-approval (and
+     * re-sending). Once anything is received or invoiced against it, the
+     * lines are history and it can no longer be edited.
      */
     public function updatePurchaseOrder(Request $request, string $po): JsonResponse
     {
         $this->requirePermission($request, 'po.create');
 
         $order = $this->findPo($request, $po);
-        if (! in_array($order->status, ['DRAFT', 'PENDING_APPROVAL'], true)) {
-            return $this->error('INVALID_STATE', "Purchase order {$order->doc_number} is {$order->status}; only a draft may be edited.", 409);
+        if (! in_array($order->status, ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT'], true)) {
+            return $this->error('INVALID_STATE', "Purchase order {$order->doc_number} is {$order->status}; it can no longer be edited.", 409);
+        }
+        $reopening = in_array($order->status, ['APPROVED', 'SENT'], true);
+        if ($order->goodsReceipts()->exists() || SupplierInvoiceLine::whereIn('purchase_order_line_id', $order->lines()->pluck('id'))->exists()) {
+            return $this->error('INVALID_STATE', "Purchase order {$order->doc_number} already has goods received or an invoice recorded against it; it can no longer be edited.", 409);
         }
 
         $data = $request->validate([
             'supplier_id' => ['required', 'uuid', TenantRules::exists('suppliers')],
             'expected_date' => ['nullable', 'date'],
             'transport_cost' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
+            'reason' => [$reopening ? 'required' : 'nullable', 'string', 'min:5', 'max:255'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.product_id' => ['required', 'uuid', TenantRules::exists('products')],
             'lines.*.uom_id' => ['required', 'uuid', function (string $attribute, mixed $value, \Closure $fail) {
@@ -243,17 +250,23 @@ class ProcurementController extends ApiController
             return $this->error('SUPPLIER_LICENCE_EXPIRED', "Supplier {$supplier->name}'s licence expired on {$supplier->licence_expiry->toDateString()}.", 422, ['expiry_date' => $supplier->licence_expiry->toDateString()]);
         }
 
-        DB::transaction(function () use ($order, $data) {
+        $previousStatus = $order->status;
+        DB::transaction(function () use ($order, $data, $reopening, $previousStatus) {
             $order->update([
                 'supplier_id' => $data['supplier_id'],
                 'expected_date' => $data['expected_date'] ?? null,
                 'transport_cost' => (string) ($data['transport_cost'] ?? '0'),
-            ]);
+            ] + ($reopening ? ['status' => 'DRAFT', 'sent_at' => null] : []));
             $order->lines()->delete();
             foreach ($data['lines'] as $line) {
                 PurchaseOrderLine::create(['purchase_order_id' => $order->id] + collect($line)->only(['product_id', 'uom_id', 'qty_ordered', 'unit_price', 'trade_price', 'discount_pct', 'tax_code_id'])->all());
             }
-            AuditLog::record('PO_UPDATED', 'purchase_order', $order->id, ['reference' => $order->doc_number]);
+            AuditLog::record('PO_UPDATED', 'purchase_order', $order->id, [
+                'reference' => $order->doc_number,
+                'reason' => $data['reason'] ?? null,
+                'before_json' => ['status' => $previousStatus],
+                'after_json' => ['status' => $order->status],
+            ]);
         });
 
         return response()->json($order->fresh('lines'));

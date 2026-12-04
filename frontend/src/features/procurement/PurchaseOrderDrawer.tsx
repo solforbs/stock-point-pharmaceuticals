@@ -41,6 +41,7 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
   const [expectedDate, setExpectedDate] = useState('')
   const [transportCost, setTransportCost] = useState('')
   const [lines, setLines] = useState<PoLine[]>([])
+  const [reason, setReason] = useState('')
 
   const act = useMutation({
     mutationFn: (kind: 'approve' | 'send') => apiPost<PurchaseOrder>(`/api/purchase-orders/${id}/${kind}`),
@@ -50,6 +51,9 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
     },
   })
 
+  // An approved or sent order is a commitment: amending it reopens it as a draft.
+  const reopens = po.data ? ['APPROVED', 'SENT'].includes(po.data.status) : false
+
   const save = useMutation({
     meta: { silent: true },
     mutationFn: () =>
@@ -57,6 +61,7 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
         supplier_id: supplierId,
         expected_date: expectedDate || null,
         transport_cost: transportCost || '0',
+        ...(reopens ? { reason: reason.trim() } : {}),
         lines: lines.map((l) => ({
           product_id: l.product.id,
           uom_id: l.uom_id,
@@ -89,6 +94,7 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
       })),
     )
     save.reset()
+    setReason('')
     setEditing(true)
   }
 
@@ -112,7 +118,7 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
                 Bid analysis
               </Link>
             )}
-            {canSend && (p.status === 'DRAFT' || p.status === 'PENDING_APPROVAL') && (
+            {canSend && (['DRAFT', 'PENDING_APPROVAL'].includes(p.status) || (['APPROVED', 'SENT'].includes(p.status) && (p.goods_receipts ?? []).length === 0)) && (
               <Button size="sm" disabled={act.isPending} onClick={() => startEditing(p)}>
                 Edit
               </Button>
@@ -234,7 +240,9 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
         isSubmitting={save.isPending}
         error={save.error}
         title={`Edit ${p?.doc_number ?? 'Purchase Order'}`}
-        subtitle="Amend the draft — supplier, date and lines — before it is approved and sent"
+        subtitle={reopens ? 'Amend the order — it goes back to draft and must be approved and sent again' : 'Amend the draft — supplier, date and lines — before it is approved and sent'}
+        reason={reopens ? reason : undefined}
+        setReason={reopens ? setReason : undefined}
         submitLabel="Save Changes"
       />
     </Drawer>
