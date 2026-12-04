@@ -1,15 +1,18 @@
 import { ArrowRight, ReceiptText, Store } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { StatusBadge } from '../../../components/ui/StatusBadge'
+import { formatDate } from '../../../lib/format'
 import { formatKes } from '../../../lib/money'
 import type { Sale } from '../../../lib/types'
 
 export interface LatestSalesSectionProps {
   sales: Sale[]
   isLoading?: boolean
+  /** When the sales span more than today, each row shows its date. */
+  showDate?: boolean
 }
 
-export function LatestSalesSection({ sales, isLoading = false }: LatestSalesSectionProps) {
+export function LatestSalesSection({ sales, isLoading = false, showDate = false }: LatestSalesSectionProps) {
   const displaySales = sales.slice(0, 6)
 
   return (
@@ -44,7 +47,7 @@ export function LatestSalesSection({ sales, isLoading = false }: LatestSalesSect
         </div>
       ) : displaySales.length === 0 ? (
         <div className="py-8 text-center text-xs text-slate-400">
-          No transactions posted yet today.
+          No transactions posted in the last 7 days.
         </div>
       ) : (
         <div className="overflow-x-auto -mx-5 sm:-mx-6 -mb-5 sm:-mb-6">
@@ -52,6 +55,7 @@ export function LatestSalesSection({ sales, isLoading = false }: LatestSalesSect
             <thead>
               <tr>
                 <th>Invoice #</th>
+                {showDate && <th>Date</th>}
                 <th>Mode</th>
                 <th>Customer / Healthcare Account</th>
                 <th className="text-right">Total (KES)</th>
@@ -68,6 +72,7 @@ export function LatestSalesSection({ sales, isLoading = false }: LatestSalesSect
                       {sale.doc_number}
                     </Link>
                   </td>
+                  {showDate && <td className="tabular text-xs text-slate-600">{formatDate(sale.posted_at ?? sale.created_at)}</td>}
                   <td>
                     <StatusBadge status={sale.sale_mode} />
                   </td>

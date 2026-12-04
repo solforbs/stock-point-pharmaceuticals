@@ -10,7 +10,7 @@ import { QuickActionsSection } from '../features/dashboard/components/QuickActio
 import { useCurrentUser } from '../hooks/useCurrentUser'
 import { apiGet } from '../lib/api'
 import { dSum } from '../lib/decimal'
-import { todayIso } from '../lib/format'
+import { addDaysIso, todayIso } from '../lib/format'
 import { useDashboardSummary } from '../lib/hooks'
 import { usePermission } from '../lib/permissions'
 import type { ArAgeing, Paginated, Sale } from '../lib/types'
@@ -28,11 +28,12 @@ export default function Dashboard() {
   const { data: user } = useCurrentUser()
   const canAr = usePermission('finance.ar.view')
   const today = todayIso()
+  const weekStart = addDaysIso(-6)
 
   const summary = useDashboardSummary()
   const sales = useQuery({
-    queryKey: ['sales', 'today', today],
-    queryFn: () => apiGet<Paginated<Sale>>('/api/sales', { from: today, to: today, status: 'POSTED', per_page: 50 }),
+    queryKey: ['sales', 'last-7-days', weekStart, today],
+    queryFn: () => apiGet<Paginated<Sale>>('/api/sales', { from: weekStart, to: today, status: 'POSTED', per_page: 50 }),
   })
   const ar = useQuery({
     queryKey: ['finance', 'ar-ageing'],
@@ -89,7 +90,7 @@ export default function Dashboard() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
-          <HeroSalesChartCard salesToday={salesToday} salesList={todayRows} />
+          <HeroSalesChartCard salesToday={salesToday} sales7d={s?.sales_7d} salesList={todayRows} />
         </div>
         <div>
           <QuickActionsSection />
@@ -101,7 +102,7 @@ export default function Dashboard() {
         <AttentionAlertsSection summary={s} />
       </div>
 
-      <LatestSalesSection sales={todayRows} isLoading={sales.isLoading} />
+      <LatestSalesSection sales={todayRows} isLoading={sales.isLoading} showDate />
     </motion.div>
   )
 }

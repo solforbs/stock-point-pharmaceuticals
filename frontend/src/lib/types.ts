@@ -1311,7 +1311,7 @@ export type DashboardSummary = {
     by_hour?: { hour: number; count: number; total: Decimal }[]
   }
   /** The last seven days, today included, oldest first. */
-  sales_7d?: null | { count: number; total: Decimal; by_day: { date: string; count: number; total: Decimal }[] }
+  sales_7d?: null | { count: number; total: Decimal; by_mode?: Partial<Record<SaleMode, { count: number; total: Decimal }>>; voided?: number; by_day: { date: string; count: number; total: Decimal }[] }
   approvals: null | Partial<Record<ApprovalQueueKey, number>>
   inventory: null | {
     pending_qc_batches: number

@@ -1,10 +1,12 @@
 import { TrendingUp } from 'lucide-react'
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
+import { useState } from 'react'
+import { Area, AreaChart, Bar, BarChart, ResponsiveContainer, Tooltip, XAxis } from 'recharts'
 import { formatKes } from '../../../lib/money'
 import type { DashboardSummary, Sale, SaleMode } from '../../../lib/types'
 
 export interface HeroSalesChartCardProps {
   salesToday?: DashboardSummary['sales_today']
+  sales7d?: DashboardSummary['sales_7d']
   salesList: Sale[]
 }
 
@@ -40,10 +42,18 @@ function buildCumulativeSalesPoints(byHour: { hour: number; total: string }[] | 
   return points
 }
 
-export function HeroSalesChartCard({ salesToday, salesList }: HeroSalesChartCardProps) {
+const dayLabel = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-KE', { weekday: 'short', day: 'numeric' })
+
+export function HeroSalesChartCard({ salesToday, sales7d, salesList }: HeroSalesChartCardProps) {
+  const [period, setPeriod] = useState<'week' | 'today'>('week')
+  const week = period === 'week' && !!sales7d
+  const view = week ? sales7d : salesToday
   const chartData = buildCumulativeSalesPoints(salesToday?.by_hour, salesList)
-  const totalNumber = Number(salesToday?.total ?? 0)
-  const hasSales = totalNumber > 0 && chartData.length > 0
+  const dailyData = (sales7d?.by_day ?? []).map((d) => ({ day: dayLabel(d.date), amount: Number(d.total), count: d.count }))
+  const totalNumber = Number(view?.total ?? 0)
+  const hasSales = totalNumber > 0 && (week ? dailyData.length > 0 : chartData.length > 0)
+  const voided = week ? sales7d?.voided : salesToday?.voided_today
+  const periodWord = week ? 'in the last 7 days' : 'today'
   const channels: SaleMode[] = ['WHOLESALE', 'RETAIL', 'DISPENSING']
 
   return (
@@ -52,27 +62,48 @@ export function HeroSalesChartCard({ salesToday, salesList }: HeroSalesChartCard
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-2">
           <div>
             <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Total Revenue Today
+              Total Revenue {week ? '· Last 7 Days' : 'Today'}
             </span>
             <div className="flex items-baseline gap-2.5 mt-1">
               <span className="text-2xl sm:text-3xl font-bold tabular tracking-tight text-slate-900">
-                {formatKes(salesToday?.total ?? '0')}
+                {formatKes(view?.total ?? '0')}
               </span>
               <span className="text-xs text-slate-500 font-normal tabular">
-                {salesToday?.count ?? salesList.length} transaction{(salesToday?.count ?? salesList.length) === 1 ? '' : 's'} posted
+                {view?.count ?? salesList.length} transaction{(view?.count ?? salesList.length) === 1 ? '' : 's'} posted
               </span>
             </div>
           </div>
-          {salesToday?.voided_today ? (
-            <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/70 px-2.5 py-1 rounded-md w-fit">
-              {salesToday.voided_today} sale{salesToday.voided_today === 1 ? '' : 's'} voided today
-            </div>
-          ) : null}
+          <div className="flex flex-col items-start sm:items-end gap-2">
+            {sales7d && (
+              <div className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs font-semibold" role="tablist" aria-label="Period">
+                {(['week', 'today'] as const).map((p) => (
+                  <button key={p} type="button" role="tab" aria-selected={period === p} onClick={() => setPeriod(p)} className={`px-2.5 py-1 rounded-md ${period === p ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-50'}`}>
+                    {p === 'week' ? 'Last 7 days' : 'Today'}
+                  </button>
+                ))}
+              </div>
+            )}
+            {voided ? (
+              <div className="text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200/70 px-2.5 py-1 rounded-md w-fit">
+                {voided} sale{voided === 1 ? '' : 's'} voided {periodWord}
+              </div>
+            ) : null}
+          </div>
         </div>
 
         {hasSales ? (
           <div className="h-52 sm:h-56 w-full my-2">
             <ResponsiveContainer width="100%" height="100%">
+              {week ? (
+                <BarChart data={dailyData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
+                  <XAxis dataKey="day" stroke="#94a3b8" fontSize={11} tickLine={false} axisLine={false} />
+                  <Tooltip
+                    formatter={(val: any, _n: any, item: any) => [`${formatKes(String(val ?? 0))} · ${item?.payload?.count ?? 0} sales`, 'Revenue']}
+                    contentStyle={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', boxShadow: '0 4px 12px rgba(0,0,0,0.06)', fontSize: '12px', fontWeight: 600 }}
+                  />
+                  <Bar dataKey="amount" fill="#2563eb" radius={[4, 4, 0, 0]} />
+                </BarChart>
+              ) : (
               <AreaChart data={chartData} margin={{ top: 10, right: 10, left: 10, bottom: 0 }}>
                 <defs>
                   <linearGradient id="salesGrad" x1="0" y1="0" x2="0" y2="1">
@@ -94,6 +125,7 @@ export function HeroSalesChartCard({ salesToday, salesList }: HeroSalesChartCard
                 />
                 <Area type="monotone" dataKey="amount" stroke="#2563eb" strokeWidth={2.5} fillOpacity={1} fill="url(#salesGrad)" />
               </AreaChart>
+              )}
             </ResponsiveContainer>
           </div>
         ) : (
@@ -101,7 +133,7 @@ export function HeroSalesChartCard({ salesToday, salesList }: HeroSalesChartCard
             <div className="w-9 h-9 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
               <TrendingUp size={16} />
             </div>
-            <span className="text-sm font-semibold text-slate-700">No Sales Posted Today</span>
+            <span className="text-sm font-semibold text-slate-700">No Sales Posted {week ? 'In The Last 7 Days' : 'Today'}</span>
             <p className="text-xs text-slate-500 mt-0.5 max-w-sm">
               Real-time revenue curve will plot automatically as transactions are posted at counter desks and wholesale.
             </p>
@@ -112,7 +144,7 @@ export function HeroSalesChartCard({ salesToday, salesList }: HeroSalesChartCard
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-4 mt-2 border-t border-slate-100">
         {channels.map((mode) => {
           const cfg = CHANNEL_CONFIG[mode]
-          const data = salesToday?.by_mode[mode]
+          const data = view?.by_mode?.[mode]
           const total = data?.total ?? '0'
           const count = data?.count ?? 0
 

@@ -61,6 +61,8 @@ class DashboardAndPriceListHttpTest extends TestCase
 
         $expected = bcadd((string) $today->grand_total, (string) $threeDaysAgo->grand_total, 4);
         $this->assertSame($expected, $summary['sales_7d']['total'], 'the sale from a week ago is outside the seven days');
+        $this->assertSame(2, array_sum(array_column($summary['sales_7d']['by_mode'], 'count')), 'the week is also split by sales channel');
+        $this->assertSame($expected, array_reduce($summary['sales_7d']['by_mode'], fn (string $sum, array $m) => bcadd($sum, $m['total'], 4), '0.0000'));
         $this->assertSame([['hour' => $today->fresh()->posted_at->hour, 'count' => 1, 'total' => bcadd((string) $today->grand_total, '0', 4)]], $summary['sales_today']['by_hour']);
     }
 

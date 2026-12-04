@@ -216,20 +216,21 @@ class DashboardController extends ApiController
      * seven days, today included, by day.
      *
      * @param  Collection<int, string>  $storeIds
-     * @return array{0: list<array{hour: int, count: int, total: string}>, 1: array{count: int, total: string, by_day: list<array{date: string, count: int, total: string}>}}
+     * @return array{0: list<array{hour: int, count: int, total: string}>, 1: array{count: int, total: string, by_mode: array<string, array{count: int, total: string}>, voided: int, by_day: list<array{date: string, count: int, total: string}>}}
      */
     private function salesSeries(string $branchId, Collection $storeIds): array
     {
         $weekStart = now()->subDays(6)->startOfDay();
         $rows = DB::table('sales')->where('branch_id', $branchId)->whereIn('store_id', $storeIds)->where('status', 'POSTED')
             ->whereBetween('posted_at', [$weekStart, now()->endOfDay()])
-            ->get(['posted_at', 'grand_total']);
+            ->get(['posted_at', 'grand_total', 'sale_mode']);
 
         $days = [];
         for ($day = $weekStart->copy(); $day->lte(now()); $day->addDay()) {
             $days[$day->toDateString()] = ['date' => $day->toDateString(), 'count' => 0, 'total' => '0.0000'];
         }
         $hours = [];
+        $byMode = [];
         $today = now()->toDateString();
 
         foreach ($rows as $row) {
@@ -241,6 +242,9 @@ class DashboardController extends ApiController
             $amount = (string) $row->grand_total;
             $days[$date]['count']++;
             $days[$date]['total'] = bcadd($days[$date]['total'], $amount, 4);
+            $byMode[$row->sale_mode] ??= ['count' => 0, 'total' => '0.0000'];
+            $byMode[$row->sale_mode]['count']++;
+            $byMode[$row->sale_mode]['total'] = bcadd($byMode[$row->sale_mode]['total'], $amount, 4);
             if ($date === $today) {
                 $hour = $postedAt->hour;
                 $hours[$hour] ??= ['hour' => $hour, 'count' => 0, 'total' => '0.0000'];
@@ -253,6 +257,8 @@ class DashboardController extends ApiController
         return [array_values($hours), [
             'count' => array_sum(array_column($days, 'count')),
             'total' => array_reduce($days, fn (string $sum, array $d) => bcadd($sum, $d['total'], 4), '0.0000'),
+            'by_mode' => $byMode,
+            'voided' => Sale::where('branch_id', $branchId)->whereIn('store_id', $storeIds)->where('status', 'VOIDED')->whereBetween('voided_at', [$weekStart, now()->endOfDay()])->count(),
             'by_day' => array_values($days),
         ]];
     }
