@@ -6,6 +6,7 @@ use App\Models\Branch;
 use App\Models\GoodsReceipt;
 use App\Models\NumberSequence;
 use App\Models\ProductBatch;
+use App\Models\PurchaseOrder;
 use App\Services\Finance\JournalPoster;
 use App\Services\Inventory\BatchQualityService;
 use App\Services\Inventory\StockLedgerService;
@@ -127,10 +128,15 @@ class GoodsReceiptService
 
     public function refreshPurchaseOrderStatus(GoodsReceipt $receipt): void
     {
-        $po = $receipt->purchaseOrder;
-        if (! $po) {
-            return;
+        if ($receipt->purchaseOrder) {
+            $this->refreshStatusOf($receipt->purchaseOrder);
         }
+    }
+
+    /** RECEIVED / PARTIALLY_RECEIVED from what the order's lines still lack. */
+    public function refreshStatusOf(PurchaseOrder $po): void
+    {
+        $po->load('lines');
 
         $anyOutstanding = $po->lines->contains(fn ($line) => bccomp($line->qtyOutstanding(), '0', 4) > 0);
         $anyReceived = $po->lines->contains(fn ($line) => bccomp((string) $line->goodsReceiptLines()->sum('qty_accepted'), '0', 4) > 0);

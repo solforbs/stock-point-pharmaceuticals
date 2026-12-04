@@ -52,7 +52,9 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
   })
 
   // An approved or sent order is a commitment: amending it reopens it as a draft.
-  const reopens = po.data ? ['APPROVED', 'SENT'].includes(po.data.status) : false
+  const hasActivity = po.data ? (po.data.goods_receipts ?? []).length > 0 || ['PARTIALLY_RECEIVED', 'RECEIVED'].includes(po.data.status) : false
+  const reopens = po.data ? ['APPROVED', 'SENT'].includes(po.data.status) && !hasActivity : false
+  const needsReason = reopens || hasActivity
 
   const save = useMutation({
     meta: { silent: true },
@@ -61,8 +63,9 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
         supplier_id: supplierId,
         expected_date: expectedDate || null,
         transport_cost: transportCost || '0',
-        ...(reopens ? { reason: reason.trim() } : {}),
+        ...(needsReason ? { reason: reason.trim() } : {}),
         lines: lines.map((l) => ({
+          ...(l.id ? { id: l.id } : {}),
           product_id: l.product.id,
           uom_id: l.uom_id,
           qty_ordered: l.qty_ordered,
@@ -85,6 +88,8 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
     setLines(
       (p.lines ?? []).map((l) => ({
         key: l.id,
+        id: l.id,
+        locked: Number((l as { qty_received?: string }).qty_received ?? 0) > 0,
         product: { id: l.product_id, code: l.product?.code ?? '', name: l.product?.name ?? l.product_id, uoms: l.product?.uoms } as Product,
         uom_id: l.uom_id,
         qty_ordered: plain(l.qty_ordered),
@@ -118,7 +123,7 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
                 Bid analysis
               </Link>
             )}
-            {canSend && (['DRAFT', 'PENDING_APPROVAL'].includes(p.status) || (['APPROVED', 'SENT'].includes(p.status) && (p.goods_receipts ?? []).length === 0)) && (
+            {((canSend && ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT'].includes(p.status) && (p.goods_receipts ?? []).length === 0) || (canApprove && canSend && ((p.goods_receipts ?? []).length > 0 || ['PARTIALLY_RECEIVED', 'RECEIVED'].includes(p.status)))) && (
               <Button size="sm" disabled={act.isPending} onClick={() => startEditing(p)}>
                 Edit
               </Button>
@@ -240,9 +245,9 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
         isSubmitting={save.isPending}
         error={save.error}
         title={`Edit ${p?.doc_number ?? 'Purchase Order'}`}
-        subtitle={reopens ? 'Amend the order — it goes back to draft and must be approved and sent again' : 'Amend the draft — supplier, date and lines — before it is approved and sent'}
-        reason={reopens ? reason : undefined}
-        setReason={reopens ? setReason : undefined}
+        subtitle={hasActivity ? 'Add or remove products and change quantities. Lines already received stay; the change is recorded with your reason' : reopens ? 'Amend the order — it goes back to draft and must be approved and sent again' : 'Amend the draft — supplier, date and lines — before it is approved and sent'}
+        reason={needsReason ? reason : undefined}
+        setReason={needsReason ? setReason : undefined}
         submitLabel="Save Changes"
       />
     </Drawer>

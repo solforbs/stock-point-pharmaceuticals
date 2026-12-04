@@ -196,32 +196,37 @@ class ProcurementController extends ApiController
     }
 
     /**
-     * PATCH /api/purchase-orders/{po} — an order can be amended in full
-     * (supplier, expected date, transport, lines) until goods arrive. A draft
-     * is edited freely; an approved or sent order is a commitment, so editing
-     * it needs a reason and sends it back to DRAFT for re-approval (and
-     * re-sending). Once anything is received or invoiced against it, the
-     * lines are history and it can no longer be edited.
+     * PATCH /api/purchase-orders/{po} — amend supplier, expected date,
+     * transport and lines. A draft is edited freely; an approved or sent
+     * order with nothing against it is a commitment, so editing it needs a
+     * reason and sends it back to DRAFT for re-approval. Once goods are
+     * received or invoiced, products can still be added and unused lines
+     * removed, but received lines are kept (same product and unit, never
+     * ordered below what arrived, price fixed once invoiced); that needs a
+     * reason and the po.approve permission, and the order stays as it is.
      */
     public function updatePurchaseOrder(Request $request, string $po): JsonResponse
     {
         $this->requirePermission($request, 'po.create');
 
         $order = $this->findPo($request, $po);
-        if (! in_array($order->status, ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT'], true)) {
+        if (! in_array($order->status, ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'PARTIALLY_RECEIVED', 'RECEIVED'], true)) {
             return $this->error('INVALID_STATE', "Purchase order {$order->doc_number} is {$order->status}; it can no longer be edited.", 409);
         }
-        $reopening = in_array($order->status, ['APPROVED', 'SENT'], true);
-        if ($order->goodsReceipts()->exists() || SupplierInvoiceLine::whereIn('purchase_order_line_id', $order->lines()->pluck('id'))->exists()) {
-            return $this->error('INVALID_STATE', "Purchase order {$order->doc_number} already has goods received or an invoice recorded against it; it can no longer be edited.", 409);
+        $order->load('lines');
+        $hasActivity = $order->goodsReceipts()->exists() || SupplierInvoiceLine::whereIn('purchase_order_line_id', $order->lines->pluck('id'))->exists();
+        $reopening = ! $hasActivity && in_array($order->status, ['APPROVED', 'SENT'], true);
+        if ($hasActivity && ! $request->user()->can('po.approve')) {
+            return $this->error('FORBIDDEN', "Changing an order that already has goods received or an invoice needs the 'po.approve' permission.", 403);
         }
 
         $data = $request->validate([
             'supplier_id' => ['required', 'uuid', TenantRules::exists('suppliers')],
             'expected_date' => ['nullable', 'date'],
             'transport_cost' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
-            'reason' => [$reopening ? 'required' : 'nullable', 'string', 'min:5', 'max:255'],
+            'reason' => [$reopening || $hasActivity ? 'required' : 'nullable', 'string', 'min:5', 'max:255'],
             'lines' => ['required', 'array', 'min:1'],
+            'lines.*.id' => ['nullable', 'uuid'],
             'lines.*.product_id' => ['required', 'uuid', TenantRules::exists('products')],
             'lines.*.uom_id' => ['required', 'uuid', function (string $attribute, mixed $value, \Closure $fail) {
                 preg_match('/lines\.(\d+)\.uom_id$/', $attribute, $matches);
@@ -250,26 +255,94 @@ class ProcurementController extends ApiController
             return $this->error('SUPPLIER_LICENCE_EXPIRED', "Supplier {$supplier->name}'s licence expired on {$supplier->licence_expiry->toDateString()}.", 422, ['expiry_date' => $supplier->licence_expiry->toDateString()]);
         }
 
+        $locked = $hasActivity ? $this->lockedPoLines($order, $data['lines']) : [];
+        if (is_string($locked)) {
+            return $this->error('PO_LINE_LOCKED', $locked, 422);
+        }
+
         $previousStatus = $order->status;
-        DB::transaction(function () use ($order, $data, $reopening, $previousStatus) {
+        $before = $order->lines->map(fn ($l) => ['product_id' => $l->product_id, 'qty_ordered' => (string) $l->qty_ordered, 'unit_price' => (string) $l->unit_price])->all();
+        DB::transaction(function () use ($order, $data, $reopening, $hasActivity) {
             $order->update([
                 'supplier_id' => $data['supplier_id'],
                 'expected_date' => $data['expected_date'] ?? null,
                 'transport_cost' => (string) ($data['transport_cost'] ?? '0'),
             ] + ($reopening ? ['status' => 'DRAFT', 'sent_at' => null] : []));
-            $order->lines()->delete();
-            foreach ($data['lines'] as $line) {
-                PurchaseOrderLine::create(['purchase_order_id' => $order->id] + collect($line)->only(['product_id', 'uom_id', 'qty_ordered', 'unit_price', 'trade_price', 'discount_pct', 'tax_code_id'])->all());
+            $fields = ['product_id', 'uom_id', 'qty_ordered', 'unit_price', 'trade_price', 'discount_pct', 'tax_code_id'];
+            if ($hasActivity) {
+                // Lines are updated in place so receipts and invoices keep pointing at them.
+                $keep = collect($data['lines'])->pluck('id')->filter()->all();
+                $order->lines()->whereNotIn('id', $keep)->delete();
+                foreach ($data['lines'] as $line) {
+                    $attributes = collect($line)->only($fields)->all();
+                    if (! empty($line['id'])) {
+                        $order->lines()->whereKey($line['id'])->first()->update($attributes);
+                    } else {
+                        PurchaseOrderLine::create(['purchase_order_id' => $order->id] + $attributes);
+                    }
+                }
+                app(GoodsReceiptService::class)->refreshStatusOf($order);
+            } else {
+                $order->lines()->delete();
+                foreach ($data['lines'] as $line) {
+                    PurchaseOrderLine::create(['purchase_order_id' => $order->id] + collect($line)->only($fields)->all());
+                }
             }
-            AuditLog::record('PO_UPDATED', 'purchase_order', $order->id, [
-                'reference' => $order->doc_number,
-                'reason' => $data['reason'] ?? null,
-                'before_json' => ['status' => $previousStatus],
-                'after_json' => ['status' => $order->status],
-            ]);
         });
 
+        $order->refresh()->load('lines');
+        AuditLog::record('PO_UPDATED', 'purchase_order', $order->id, [
+            'reference' => $order->doc_number,
+            'reason' => $data['reason'] ?? null,
+            'before_json' => ['status' => $previousStatus, 'lines' => $before],
+            'after_json' => ['status' => $order->status, 'lines' => $order->lines->map(fn ($l) => ['product_id' => $l->product_id, 'qty_ordered' => (string) $l->qty_ordered, 'unit_price' => (string) $l->unit_price])->all()],
+        ]);
+
         return response()->json($order->fresh('lines'));
+    }
+
+    /**
+     * The rules for amending an order that already has receipts or invoices:
+     * returns an error message, or the ids of the lines that are locked.
+     *
+     * @param  list<array<string, mixed>>  $lines
+     * @return list<string>|string
+     */
+    private function lockedPoLines(PurchaseOrder $order, array $lines): array|string
+    {
+        $sent = collect($lines)->filter(fn ($l) => ! empty($l['id']))->keyBy('id');
+        $locked = [];
+        foreach ($order->lines as $existing) {
+            $received = $existing->goodsReceiptLines()->get()->reduce(fn (string $sum, GoodsReceiptLine $g) => bcadd($sum, $g->qtyAcceptedBase(), 4), '0.0000');
+            $invoiced = SupplierInvoiceLine::where('purchase_order_line_id', $existing->id)->exists();
+            $name = Product::whereKey($existing->product_id)->value('name') ?? $existing->product_id;
+            $isLocked = $existing->goodsReceiptLines()->exists() || $invoiced;
+            if (! $isLocked) {
+                continue;
+            }
+            $locked[] = (string) $existing->id;
+            $line = $sent->get($existing->id);
+            if (! $line) {
+                return "{$name} has goods received or an invoice against it and cannot be removed from the order.";
+            }
+            if ($line['product_id'] !== $existing->product_id || $line['uom_id'] !== $existing->uom_id) {
+                return "{$name} has goods received or an invoice against it; its product and unit cannot change.";
+            }
+            $factor = (string) (ProductUom::where('product_id', $existing->product_id)->where('uom_id', $existing->uom_id)->value('factor_to_base') ?? 1);
+            if (bccomp(bcmul((string) $line['qty_ordered'], $factor, 4), $received, 4) < 0) {
+                return "{$name}: the quantity cannot be set below what has already been received.";
+            }
+            if ($invoiced && bccomp((string) $line['unit_price'], (string) $existing->unit_price, 4) !== 0) {
+                return "{$name} is already invoiced; its price cannot change.";
+            }
+        }
+        foreach ($sent as $id => $line) {
+            if (! $order->lines->contains('id', $id)) {
+                return 'A line in the request does not belong to this order.';
+            }
+        }
+
+        return $locked;
     }
 
     /**

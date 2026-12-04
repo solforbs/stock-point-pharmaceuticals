@@ -15,6 +15,10 @@ export interface PoLine {
   /** The supplier's gross price and discount; together they fill the unit price. */
   trade_price: string
   discount_pct: string
+  /** The saved line this row edits; absent for a product added during the edit. */
+  id?: string
+  /** Goods already received against it: it cannot be removed or switched to another product or unit. */
+  locked?: boolean
 }
 
 export interface NewPurchaseOrderDrawerProps {
@@ -160,6 +164,8 @@ export function NewPurchaseOrderDrawer({
                             onChange={(e) =>
                               setLines(lines.map((x) => (x.key === l.key ? { ...x, uom_id: e.target.value } : x)))
                             }
+                            disabled={l.locked}
+                            title={l.locked ? 'Goods already received on this line' : undefined}
                             className="ui-input !h-8 !w-full !min-w-[100px] !pl-2.5 !pr-7 text-xs font-semibold"
                           >
                             {(l.product.uoms ?? [])
@@ -234,6 +240,8 @@ export function NewPurchaseOrderDrawer({
                           <Button
                             size="xs"
                             variant="ghost"
+                            disabled={l.locked}
+                            title={l.locked ? 'Goods already received on this line' : undefined}
                             onClick={() => setLines(lines.filter((x) => x.key !== l.key))}
                             aria-label="Remove line"
                             className="text-slate-400 hover:text-rose-600 hover:bg-rose-50"
