@@ -683,6 +683,7 @@ Route::middleware(['auth:sanctum', 'account.standing', 'platform'])->prefix('pla
     Route::post('/quote-requests/{tenantRequest}/approve', [PlatformController::class, 'approveRequest']);
     Route::post('/quote-requests/{tenantRequest}/reject', [PlatformController::class, 'rejectRequest']);
     Route::get('/administrators', [PlatformController::class, 'administrators']);
+    Route::get('/institution-dashboard', [PlatformController::class, 'institutionDashboard']);
     Route::get('/audit-log', [PlatformController::class, 'auditLog']);
     Route::get('/tenants', [PlatformController::class, 'tenants']);
     Route::post('/tenants', [PlatformController::class, 'storeTenant']);

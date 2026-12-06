@@ -10,6 +10,7 @@ use App\Models\TenantInvitation;
 use App\Models\TenantRequest;
 use App\Models\User;
 use App\Services\Admin\BackupService;
+use App\Services\Admin\InstitutionSalesService;
 use App\Services\Admin\TransactionPurgeService;
 use App\Services\Tenancy\InvalidTenantRequestStateException;
 use App\Services\Tenancy\InvitationUnusableException;
@@ -255,6 +256,21 @@ class PlatformController extends ApiController
             ->with(['organisation:id,name', 'plan:id,name'])
             ->orderByDesc('created_at')
             ->paginate($request->integer('per_page', 50)));
+    }
+
+    /**
+     * GET /api/platform/institution-dashboard — sales value and volume across
+     * every institution (or one, with organisation_id), by day, week, month
+     * and year. Totals only: it opens no institution's records.
+     */
+    public function institutionDashboard(Request $request, InstitutionSalesService $sales): JsonResponse
+    {
+        $data = $request->validate([
+            'period' => ['nullable', Rule::in(InstitutionSalesService::Periods)],
+            'organisation_id' => ['nullable', 'uuid', Rule::exists('organisations', 'id')],
+        ]);
+
+        return response()->json($sales->build($data['period'] ?? 'daily', $data['organisation_id'] ?? null));
     }
 
     // ---------------------------------------------------------------- System-wide administration

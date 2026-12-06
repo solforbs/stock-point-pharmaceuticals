@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Building2, CreditCard, DatabaseBackup, GitBranch, Inbox, LogOut, Plus, ScrollText, ShieldCheck, Tags, UserCog, Users } from 'lucide-react'
+import { Activity, BarChart3, Building2, CreditCard, DatabaseBackup, GitBranch, Inbox, LogOut, Plus, ScrollText, ShieldCheck, Tags, UserCog, Users } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { DataTable, type Column } from '../../components/ui/DataTable'
@@ -19,7 +19,7 @@ import { toast } from '../../lib/toast'
 import type { InvitationRow, Paginated, Plan, SubscriptionPaymentRow, TenantDetail, TenantRequestRow, TenantRow } from '../../lib/types'
 import { ACCESS_LABEL } from '../billing/accessState'
 
-type Tab = 'requests' | 'tenants' | 'plans' | 'payments' | 'administrators' | 'audit' | 'deployments' | 'health' | 'backups' | 'account'
+type Tab = 'dashboard' | 'requests' | 'tenants' | 'plans' | 'payments' | 'administrators' | 'audit' | 'deployments' | 'health' | 'backups' | 'account'
 
 // Running the system itself: only system administrators reach this console.
 const DeploymentsPage = lazy(() => import('../admin/DeploymentsPage'))
@@ -28,6 +28,7 @@ const BackupPage = lazy(() => import('../admin/BackupPage'))
 const MyAccountPage = lazy(() => import('../admin/MyAccountPage'))
 
 const TABS: { key: Tab; label: string; icon: typeof Inbox }[] = [
+  { key: 'dashboard', label: 'Institution dashboard', icon: BarChart3 },
   { key: 'requests', label: 'Quote requests', icon: Inbox },
   { key: 'tenants', label: 'Institutions', icon: Building2 },
   { key: 'plans', label: 'Plans', icon: Tags },
@@ -47,7 +48,7 @@ const TABS: { key: Tab; label: string; icon: typeof Inbox }[] = [
  */
 export default function PlatformPage() {
   const [params, setParams] = useSearchParams()
-  const tab = (params.get('tab') as Tab) || 'requests'
+  const tab = (params.get('tab') as Tab) || 'dashboard'
   const { data: user } = useCurrentUser()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -88,6 +89,7 @@ export default function PlatformPage() {
             </button>
           ))}
         </div>
+        {tab === 'dashboard' && <InstitutionDashboardTab />}
         {tab === 'requests' && <RequestsTab />}
         {tab === 'tenants' && <TenantsTab />}
         {tab === 'plans' && <PlansTab />}
@@ -535,6 +537,93 @@ function PaymentsTab() {
         <Pagination page={list.data} onPage={setPage} />
       </div>
     </>
+  )
+}
+
+type DashboardPeriod = 'daily' | 'weekly' | 'monthly' | 'annual'
+type SalesTotal = { label: string; value: string; volume: number }
+type InstitutionSales = {
+  period: DashboardPeriod
+  summary: Record<DashboardPeriod, SalesTotal>
+  series: { key: string; label: string; value: string; volume: number }[]
+  institutions: { id: string; name: string; value: string; volume: number; share: string }[]
+}
+
+const PERIOD_LABEL: Record<DashboardPeriod, string> = { daily: 'Daily', weekly: 'Weekly', monthly: 'Monthly', annual: 'Annual' }
+
+/** Sales value and volume across every institution, by day, week, month and year. */
+function InstitutionDashboardTab() {
+  const [period, setPeriod] = useState<DashboardPeriod>('daily')
+  const [organisationId, setOrganisationId] = useState('')
+  const data = useQuery({
+    queryKey: ['platform', 'institution-dashboard', period, organisationId],
+    queryFn: () => apiGet<InstitutionSales>('/api/platform/institution-dashboard', { period, organisation_id: organisationId || undefined }),
+    placeholderData: (prev) => prev,
+  })
+  const institutions = useQuery({
+    queryKey: ['platform', 'institution-dashboard', 'all', period],
+    queryFn: () => apiGet<InstitutionSales>('/api/platform/institution-dashboard', { period }),
+  })
+
+  if (data.isLoading) return <LoadingSkeleton />
+  if (data.error || !data.data) return <InlineError error={data.error} />
+
+  const d = data.data
+  const max = Math.max(...d.series.map((b) => Number(b.value)), 1)
+  const columns: Column<InstitutionSales['institutions'][number]>[] = [
+    { key: 'name', header: 'Institution', render: (i) => i.name },
+    { key: 'value', header: `Sales value (${PERIOD_LABEL[period].toLowerCase()})`, align: 'right', render: (i) => <MoneyCell value={i.value} /> },
+    { key: 'volume', header: 'Sales', align: 'right', render: (i) => i.volume.toLocaleString() },
+    { key: 'share', header: 'Share', align: 'right', render: (i) => `${i.share}%` },
+  ]
+
+  return (
+    <div className="space-y-4">
+      <FilterBar>
+        <Field label="Period">
+          <Select value={period} onChange={(e) => setPeriod(e.target.value as DashboardPeriod)}>
+            {(Object.keys(PERIOD_LABEL) as DashboardPeriod[]).map((p) => (
+              <option key={p} value={p}>{PERIOD_LABEL[p]}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Institution">
+          <Select value={organisationId} onChange={(e) => setOrganisationId(e.target.value)}>
+            <option value="">All institutions</option>
+            {(institutions.data?.institutions ?? []).map((i) => (
+              <option key={i.id} value={i.id}>{i.name}</option>
+            ))}
+          </Select>
+        </Field>
+      </FilterBar>
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {(['daily', 'weekly', 'monthly', 'annual'] as const).map((p) => (
+          <div key={p} className="ui-card p-4">
+            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">{d.summary[p].label}</div>
+            <div className="text-2xl font-black tabular text-slate-900 mt-1">KES {formatMoney(d.summary[p].value)}</div>
+            <div className="text-xs text-slate-500 mt-0.5">{d.summary[p].volume.toLocaleString()} sales</div>
+          </div>
+        ))}
+      </div>
+
+      <div className="ui-card p-4">
+        <div className="text-sm font-bold text-slate-800 mb-3">{PERIOD_LABEL[period]} sales value</div>
+        <div className="flex items-end gap-2 h-40">
+          {d.series.map((b) => (
+            <div key={b.key} className="flex-1 min-w-0 flex flex-col items-center justify-end h-full" title={`${b.label}: KES ${formatMoney(b.value)} · ${b.volume} sales`}>
+              <div className="w-full rounded-t bg-blue-500/80" style={{ height: `${Math.max((Number(b.value) / max) * 100, b.volume ? 2 : 0)}%` }} />
+              <div className="text-[10px] text-slate-500 mt-1 truncate max-w-full">{b.label}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="ui-card">
+        <div className="px-4 pt-3 text-sm font-bold text-slate-800">By institution</div>
+        <DataTable columns={columns} rows={institutions.data?.institutions} rowKey={(i) => i.id} isLoading={institutions.isLoading} emptyTitle="No institutions" />
+      </div>
+    </div>
   )
 }
 
