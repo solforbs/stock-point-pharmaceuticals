@@ -110,14 +110,15 @@ class GoodsReceiptVerificationTest extends TestCase
             ->assertStatus(422)->assertJsonPath('error.findings.0.findings.0.document', 'invoice');
     }
 
-    public function test_the_delivery_note_values_are_mandatory(): void
+    public function test_a_receipt_posts_without_any_supplier_document_values(): void
     {
         $payload = $this->receipt();
-        // Explicitly blank, so the shared test helper does not fill them in.
         $payload['delivery_note_number'] = '';
         $payload['lines'][0]['dn_batch_number'] = '';
+        $payload['lines'][0]['dn_expiry_date'] = '';
 
-        $this->postJson('/api/goods-receipts', $payload)->assertStatus(422)->assertJsonValidationErrors(['delivery_note_number', 'lines.0.dn_batch_number']);
+        $this->postJson('/api/goods-receipts', $payload)->assertCreated();
+        $this->assertSame(1, ProductBatch::where('batch_number', 'AMX-2026-01')->count());
     }
 
     public function test_an_override_needs_the_permission_and_is_audited_when_refused(): void

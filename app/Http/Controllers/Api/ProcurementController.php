@@ -482,14 +482,14 @@ class ProcurementController extends ApiController
             'supplier_id' => ['required', 'uuid', TenantRules::exists('suppliers')],
             'store_id' => ['required', 'uuid', TenantRules::exists('stores')],
             'is_emergency' => ['nullable', 'boolean'],
-            'delivery_note_number' => ['required', 'string', 'max:100'],
+            'delivery_note_number' => ['nullable', 'string', 'max:100'],
             'verification_override_reason' => ['nullable', 'string', 'min:5', 'max:500'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.purchase_order_line_id' => ['nullable', 'uuid', TenantRules::exists('purchase_order_lines')],
             'lines.*.product_id' => ['required', 'uuid', TenantRules::exists('products')],
             'lines.*.uom_id' => ['required', 'uuid', TenantRules::exists('units_of_measure')],
-            'lines.*.dn_batch_number' => ['required', 'string', 'max:100'],
-            'lines.*.dn_expiry_date' => ['required', 'date'],
+            'lines.*.dn_batch_number' => ['nullable', 'string', 'max:100'],
+            'lines.*.dn_expiry_date' => ['nullable', 'date'],
             'lines.*.inv_batch_number' => ['nullable', 'string', 'max:100'],
             'lines.*.inv_expiry_date' => ['nullable', 'date'],
             'lines.*.qty_delivered' => ['required', 'numeric', 'min:0'],
@@ -539,11 +539,14 @@ class ProcurementController extends ApiController
         }
 
         // PPB traceability: what is printed on the physical product must equal the supplier's documents.
-        $checks = array_map(fn (array $line) => $verifier->compare(
-            ['batch_number' => $line['batch_number'], 'expiry_date' => $line['expiry_date']],
-            ['batch_number' => $line['dn_batch_number'], 'expiry_date' => $line['dn_expiry_date']],
-            ['batch_number' => $line['inv_batch_number'] ?? null, 'expiry_date' => $line['inv_expiry_date'] ?? null],
-        ), $data['lines']);
+        // Lines keyed without supplier-document values are not checked.
+        $checks = array_map(fn (array $line) => empty($line['dn_batch_number']) && empty($line['dn_expiry_date'])
+            ? ['status' => ReceiptVerificationService::VERIFIED, 'findings' => []]
+            : $verifier->compare(
+                ['batch_number' => $line['batch_number'], 'expiry_date' => $line['expiry_date']],
+                ['batch_number' => $line['dn_batch_number'] ?? null, 'expiry_date' => $line['dn_expiry_date'] ?? null],
+                ['batch_number' => $line['inv_batch_number'] ?? null, 'expiry_date' => $line['inv_expiry_date'] ?? null],
+            ), $data['lines']);
         $mismatched = array_keys(array_filter($checks, fn (array $c) => $c['status'] === ReceiptVerificationService::MISMATCH));
         $overrideReason = trim((string) ($data['verification_override_reason'] ?? ''));
         $overriding = $mismatched !== [] && $overrideReason !== '';
@@ -552,7 +555,7 @@ class ProcurementController extends ApiController
             $findings = array_map(fn (int $i) => ['line' => $i + 1, 'product_id' => $data['lines'][$i]['product_id']] + $checks[$i], $mismatched);
             if (! $overriding || ! $request->user()->can('grn.verify.override')) {
                 AuditLog::record($overriding ? 'GRN_VERIFICATION_OVERRIDE_DENIED' : 'GRN_VERIFICATION_BLOCKED', 'goods_receipt', (string) Str::uuid(), [
-                    'reference' => $data['delivery_note_number'], 'reason' => $overriding ? $overrideReason : null, 'after_json' => ['supplier_id' => $data['supplier_id'], 'findings' => $findings],
+                    'reference' => $data['delivery_note_number'] ?? null, 'reason' => $overriding ? $overrideReason : null, 'after_json' => ['supplier_id' => $data['supplier_id'], 'findings' => $findings],
                 ]);
                 if ($overriding) {
                     return $this->error('FORBIDDEN', "Receiving stock whose batch or expiry does not match the supplier's documents needs the 'grn.verify.override' permission.", 403);
@@ -570,7 +573,7 @@ class ProcurementController extends ApiController
         $receipt = DB::transaction(function () use ($data, $branchId, $request, $receipts, $prices, $checks, $overriding, $overrideReason) {
             $receipt = GoodsReceipt::create([
                 'doc_number' => $receipts->newDocNumber($branchId),
-                'delivery_note_number' => trim($data['delivery_note_number']),
+                'delivery_note_number' => isset($data['delivery_note_number']) ? trim($data['delivery_note_number']) : null,
                 'verification_status' => $overriding ? ReceiptVerificationService::OVERRIDDEN : ReceiptVerificationService::VERIFIED,
                 'purchase_order_id' => $data['purchase_order_id'] ?? null,
                 'supplier_id' => $data['supplier_id'],
@@ -602,8 +605,8 @@ class ProcurementController extends ApiController
                     'brand_name' => isset($line['brand_name']) && trim($line['brand_name']) !== '' ? trim($line['brand_name']) : null,
                     'expiry_date' => $line['expiry_date'],
                     'manufacture_date' => $line['manufacture_date'] ?? null,
-                    'dn_batch_number' => $line['dn_batch_number'],
-                    'dn_expiry_date' => $line['dn_expiry_date'],
+                    'dn_batch_number' => $line['dn_batch_number'] ?? null,
+                    'dn_expiry_date' => $line['dn_expiry_date'] ?? null,
                     'inv_batch_number' => $line['inv_batch_number'] ?? null,
                     'inv_expiry_date' => $line['inv_expiry_date'] ?? null,
                     'verification_status' => $checks[$i]['status'] === ReceiptVerificationService::MISMATCH ? ReceiptVerificationService::OVERRIDDEN : ReceiptVerificationService::VERIFIED,

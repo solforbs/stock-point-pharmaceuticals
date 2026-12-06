@@ -39,11 +39,6 @@ type GrnLine = {
   /** The brand this batch of the generic came as; blank when it is the product's own. */
   brand_name: string
   expiry_date: string
-  /** Batch and expiry as printed on the supplier's delivery note (required) and invoice (when it came with the goods). */
-  dn_batch_number: string
-  dn_expiry_date: string
-  inv_batch_number: string
-  inv_expiry_date: string
   manufacture_date: string
   unit_cost: string
   trade_price: string
@@ -58,28 +53,11 @@ type GrnLine = {
   is_extra_batch?: boolean
 }
 
-const normaliseBatch = (v: string) => v.trim().replace(/\s+/g, ' ').toUpperCase()
-
-/** What on the physical product disagrees with the supplier's documents; exact, apart from case and whitespace. */
-function verificationProblems(l: GrnLine): string[] {
-  const problems: string[] = []
-  const check = (doc: string, batch: string, expiry: string) => {
-    if (batch && normaliseBatch(batch) !== normaliseBatch(l.batch_number)) problems.push(`${doc} batch ${batch.trim()}`)
-    if (expiry && l.expiry_date && expiry !== l.expiry_date) problems.push(`${doc} expiry ${expiry}`)
-  }
-  check('delivery note', l.dn_batch_number, l.dn_expiry_date)
-  if (l.inv_batch_number || l.inv_expiry_date) {
-    check('invoice', l.inv_batch_number, l.inv_expiry_date)
-    if (!l.inv_batch_number || !l.inv_expiry_date) problems.push('invoice batch and expiry must both be given')
-  }
-  return problems
-}
-
 /** One ordered line can arrive in several batches; these rows share its order line (or, without an order, its product). */
 const sameOrderedLine = (a: GrnLine, b: GrnLine) => (a.purchase_order_line_id ? a.purchase_order_line_id === b.purchase_order_line_id : a.product_id === b.product_id)
 
 function blankLine(): Omit<GrnLine, 'key' | 'product_id' | 'product_label' | 'uom_id' | 'uom_options'> {
-  return { purchase_order_line_id: null, qty_ordered: '', qty_delivered: '', qty_accepted: '', qty_rejected: '', rejection_reason: '', batch_number: '', brand_name: '', expiry_date: '', dn_batch_number: '', dn_expiry_date: '', inv_batch_number: '', inv_expiry_date: '', manufacture_date: '', unit_cost: '', trade_price: '', discount_pct: '', vat: '', temperature_on_arrival: '', coa_received: false, selling_prices: {} }
+  return { purchase_order_line_id: null, qty_ordered: '', qty_delivered: '', qty_accepted: '', qty_rejected: '', rejection_reason: '', batch_number: '', brand_name: '', expiry_date: '', manufacture_date: '', unit_cost: '', trade_price: '', discount_pct: '', vat: '', temperature_on_arrival: '', coa_received: false, selling_prices: {} }
 }
 
 /** Part 9.2 — PO-backed receipt; batch + expiry mandatory; creates the batch as PENDING_QC. */
@@ -168,9 +146,6 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
   const [supplierId, setSupplierId] = useState('')
   const [storeId, setStoreId] = useState('')
   const [emergency, setEmergency] = useState(false)
-  const [deliveryNote, setDeliveryNote] = useState('')
-  const [overrideReason, setOverrideReason] = useState('')
-  const canOverride = usePermission('grn.verify.override')
   const [lines, setLines] = useState<GrnLine[]>([])
   const effectiveStore = storeId || stores.data?.find((s) => s.store_type === 'MAIN')?.id || stores.data?.[0]?.id || ''
 
@@ -211,8 +186,6 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
         supplier_id: supplierId,
         store_id: effectiveStore,
         is_emergency: emergency,
-        delivery_note_number: deliveryNote.trim(),
-        verification_override_reason: mismatched && overrideReason.trim() ? overrideReason.trim() : null,
         lines: lines.map((l) => ({
           purchase_order_line_id: emergency ? null : l.purchase_order_line_id,
           product_id: l.product_id,
@@ -224,10 +197,6 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
           batch_number: l.batch_number,
           brand_name: l.brand_name.trim() || null,
           expiry_date: l.expiry_date,
-          dn_batch_number: l.dn_batch_number,
-          dn_expiry_date: l.dn_expiry_date,
-          inv_batch_number: l.inv_batch_number.trim() || null,
-          inv_expiry_date: l.inv_expiry_date || null,
           manufacture_date: l.manufacture_date || null,
           unit_cost: l.unit_cost,
           trade_price: l.trade_price || null,
@@ -246,9 +215,7 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
       queryClient.invalidateQueries({ queryKey: ['purchase-orders'] })
       queryClient.invalidateQueries({ queryKey: ['selling-prices'] })
       queryClient.invalidateQueries({ queryKey: ['price-lists'] })
-      toast.success(`Goods receipt ${grn.doc_number} posted`, grn.verification_status === 'OVERRIDDEN' ? 'Batch/expiry did not match the supplier documents: stock is held in QUARANTINE until released.' : 'Batches created as PENDING QC; release them in Batches & Expiry.')
-      setDeliveryNote('')
-      setOverrideReason('')
+      toast.success(`Goods receipt ${grn.doc_number} posted`, 'Batches created as PENDING QC; release them in Batches & Expiry.')
       setLines([])
       setPoId('')
       onClose()
@@ -279,10 +246,6 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
       rejection_reason: '',
       batch_number: '',
       expiry_date: '',
-      dn_batch_number: '',
-      dn_expiry_date: '',
-      inv_batch_number: '',
-      inv_expiry_date: '',
       manufacture_date: '',
       temperature_on_arrival: '',
       coa_received: false,
@@ -302,12 +265,9 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
     update(line.key, { ...patch, unit_cost: netFromTrade(next.trade_price, next.discount_pct) || line.unit_cost })
   }
 
-  const mismatched = lines.some((l) => verificationProblems(l).length > 0)
-  const overrideOk = !mismatched || (canOverride && overrideReason.trim().length >= 5)
-
   const valid =
-    !!deliveryNote.trim() && overrideOk && !!supplierId && !!effectiveStore && lines.length > 0 && (emergency || !!poId) &&
-    lines.every((l) => l.product_id && l.uom_id && l.batch_number && l.expiry_date && l.dn_batch_number && l.dn_expiry_date && !!l.vat && /^\d+(\.\d+)?$/.test(l.qty_delivered) && /^\d+(\.\d+)?$/.test(l.qty_accepted) && /^\d+(\.\d+)?$/.test(l.unit_cost) && Number(l.discount_pct || 0) <= 100 && (emergency || l.purchase_order_line_id) && Object.values(l.selling_prices).every((v) => v === '' || /^\d+(\.\d+)?$/.test(v)))
+    !!supplierId && !!effectiveStore && lines.length > 0 && (emergency || !!poId) &&
+    lines.every((l) => l.product_id && l.uom_id && l.batch_number && l.expiry_date && !!l.vat && /^\d+(\.\d+)?$/.test(l.qty_delivered) && /^\d+(\.\d+)?$/.test(l.qty_accepted) && /^\d+(\.\d+)?$/.test(l.unit_cost) && Number(l.discount_pct || 0) <= 100 && (emergency || l.purchase_order_line_id) && Object.values(l.selling_prices).every((v) => v === '' || /^\d+(\.\d+)?$/.test(v)))
 
   return (
     <Drawer
@@ -340,9 +300,6 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
                 <option value="">Choose approved purchase order…</option>
                 {receivable.map((p) => (<option key={p.id} value={p.id}>{p.doc_number} · {p.supplier?.name} · {p.status}</option>))}
               </Select>
-            </Field>
-            <Field label="Supplier delivery note no." required>
-              <input value={deliveryNote} onChange={(e) => setDeliveryNote(e.target.value)} className="ui-input" maxLength={100} placeholder="As printed on the delivery note" />
             </Field>
             <Field label="Receiving Store" required>
               <Select value={effectiveStore} onChange={(e) => setStoreId(e.target.value)}>
@@ -434,22 +391,6 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
                       <td><input type="checkbox" checked={l.coa_received} onChange={(e) => update(l.key, { coa_received: e.target.checked })} /></td>
                       <td><Button size="sm" variant="ghost" onClick={() => setLines(lines.filter((x) => x.key !== l.key))} aria-label="Remove"><Trash2 size={13} /></Button></td>
                     </tr>
-                    <tr className="bg-slate-50/60">
-                      <td colSpan={17}>
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-semibold text-slate-600">Supplier documents</span>
-                          <input value={l.dn_batch_number} onChange={(e) => update(l.key, { dn_batch_number: e.target.value })} className="ui-input h-7 w-36 tabular" placeholder="Delivery note batch" aria-label="Delivery note batch" />
-                          <input type="date" value={l.dn_expiry_date} onChange={(e) => update(l.key, { dn_expiry_date: e.target.value })} className="ui-input h-7 w-36" aria-label="Delivery note expiry" />
-                          <input value={l.inv_batch_number} onChange={(e) => update(l.key, { inv_batch_number: e.target.value })} className="ui-input h-7 w-36 tabular" placeholder="Invoice batch (if held)" aria-label="Invoice batch" />
-                          <input type="date" value={l.inv_expiry_date} onChange={(e) => update(l.key, { inv_expiry_date: e.target.value })} className="ui-input h-7 w-36" aria-label="Invoice expiry" />
-                          {(() => {
-                            const problems = verificationProblems(l)
-                            if (!l.batch_number || !l.expiry_date || !l.dn_batch_number || !l.dn_expiry_date) return <span className="text-slate-400">Key the batch and expiry from the product and the delivery note to check them</span>
-                            return problems.length === 0 ? <StatusBadge status="VERIFIED" label="Matches documents" /> : <span className="text-rose-700 font-semibold">Mismatch: product differs from {problems.join('; ')}</span>
-                          })()}
-                        </div>
-                      </td>
-                    </tr>
                     {canSetPrices && pricesOpen === l.key && (
                       <tr>
                         <td colSpan={16} className="bg-slate-50/70">
@@ -474,16 +415,6 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
           )}
         </FormSection>
 
-        {mismatched && (
-          <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-2">
-            <p><strong>Batch or expiry does not match the supplier's documents.</strong> The receipt cannot be posted as it stands. Correct the entry, or reject the line.</p>
-            {canOverride ? (
-              <Field label="Override reason (stock is received into quarantine and the override is audited)" required>
-                <textarea value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} className="ui-input h-16" maxLength={500} />
-              </Field>
-            ) : <p>Receiving it anyway needs the 'grn.verify.override' permission; ask a manager.</p>}
-          </div>
-        )}
         {create.isError && <InlineError error={create.error} />}
       </div>
     </Drawer>
@@ -523,21 +454,15 @@ function ReceiptDrawer({ id, onClose }: { id: string | null; onClose: () => void
       {g && (
         <div className="space-y-4">
           <div className="flex items-center gap-2"><StatusBadge status={g.status} />{g.is_emergency && <StatusBadge status="EMERGENCY" tone="amber" label="Emergency" />}{g.purchase_order && <Link to={`/buy/purchase-orders?po=${g.purchase_order.id}`} className="text-xs text-blue-600 hover:text-blue-700 hover:underline font-semibold">Open purchase order</Link>}<span className="ml-auto inline-flex gap-1">{g.status === 'POSTED' && canCorrect && <Button size="sm" onClick={() => setCorrecting(true)}>Correct</Button>}<PdfDownloadButton url={`/api/goods-receipts/${g.id}/pdf`} filename={g.doc_number} label="Download GRN" /><GrnExcelButton id={g.id} docNumber={g.doc_number} /></span></div>
-          <DescriptionList items={[{ label: 'Supplier', value: g.supplier?.name ?? g.supplier_id.slice(0, 8) }, { label: 'Store', value: g.store?.code ?? g.store_id.slice(0, 8) }, { label: 'Delivery note', value: g.delivery_note_number ?? '—' }, { label: 'Batch/expiry check', value: g.verification_status ? <StatusBadge status={g.verification_status} /> : 'Not checked' }]} />
+          <DescriptionList items={[{ label: 'Supplier', value: g.supplier?.name ?? g.supplier_id.slice(0, 8) }, { label: 'Store', value: g.store?.code ?? g.store_id.slice(0, 8) }]} />
           <table className="ui-table">
-            <thead><tr><th>Batch</th><th>Brand</th><th>Expiry</th><th>Delivery note</th><th>Invoice</th><th>Check</th><th>Batch status</th><th className="text-right">Ordered</th><th className="text-right">Delivered</th><th className="text-right">Accepted</th><th className="text-right">Rejected</th><th className="text-right">Unit cost</th><th className="text-right">Landed cost</th></tr></thead>
+            <thead><tr><th>Batch</th><th>Brand</th><th>Expiry</th><th>Batch status</th><th className="text-right">Ordered</th><th className="text-right">Delivered</th><th className="text-right">Accepted</th><th className="text-right">Rejected</th><th className="text-right">Unit cost</th><th className="text-right">Landed cost</th></tr></thead>
             <tbody>
               {g.lines.map((l) => (
                 <tr key={l.id}>
                   <td className="tabular font-mono font-semibold">{l.batch_number}{l.batch && <Link to={`/inventory/batches?batch=${l.batch.id}`} className="ml-1.5 text-xs text-blue-600 hover:text-blue-700 hover:underline font-medium">open</Link>}</td>
                   <td>{l.brand_name || '—'}</td>
                   <td className="tabular">{formatDate(l.expiry_date)}</td>
-                  <td className="tabular text-xs">{l.dn_batch_number ? <>{l.dn_batch_number}<div className="text-slate-500">{formatDate(l.dn_expiry_date)}</div></> : '—'}</td>
-                  <td className="tabular text-xs">{l.inv_batch_number ? <>{l.inv_batch_number}<div className="text-slate-500">{formatDate(l.inv_expiry_date)}</div></> : '—'}</td>
-                  <td>
-                    {l.verification_status ? <StatusBadge status={l.verification_status} /> : <span className="text-xs text-slate-400">Not checked</span>}
-                    {l.verification_status === 'OVERRIDDEN' && <div className="text-xs text-rose-700 max-w-48">{l.verification_override_reason}</div>}
-                  </td>
                   <td>{l.batch ? <StatusBadge status={l.batch.status} /> : '—'}</td>
                   <td className="text-right"><QtyCell value={l.qty_ordered} /></td>
                   <td className="text-right"><QtyCell value={l.qty_delivered} /></td>
