@@ -12,7 +12,7 @@ class PermissionSeeder extends Seeder
     // Any of these grants access to the Pharmacy module (see ModuleCatalogue).
     public const PHARMACY_PERMISSIONS = [
         'sale.view', 'sale.create', 'sale.void', 'sale.correct', 'sale.discount.apply', 'sale.discount.approve',
-        'sale.mode.switch', 'sale.price.override',
+        'sale.mode.switch', 'sale.price.override', 'sale.backdate',
         'stock.view', 'stock.adjust', 'stock.adjust.approve', 'stock.count.post',
         'stock.transfer.create', 'stock.transfer.approve', 'stock.transfer.approve.own', 'stock.transfer.dispatch', 'stock.transfer.receive',
         'stock.count.enter', 'stock.fefo.override',

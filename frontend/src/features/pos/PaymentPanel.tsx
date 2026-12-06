@@ -27,6 +27,11 @@ export function PaymentPanel({
   quoteFresh,
 }: PaymentPanelProps) {
   const canApprove = usePermission('sale.discount.approve')
+  const canBackdate = usePermission('sale.backdate')
+  const saleDate = useCartStore((s) => s.saleDate)
+  const backdateReason = useCartStore((s) => s.backdateReason)
+  const setSaleDate = useCartStore((s) => s.setSaleDate)
+  const setBackdateReason = useCartStore((s) => s.setBackdateReason)
   const quote = useCartStore((s) => s.quote)
   const saleMode = useCartStore((s) => s.saleMode)
   const customer = useCartStore((s) => s.customer)
@@ -68,7 +73,10 @@ export function PaymentPanel({
   const remaining = dSub(total, splitSum)
   const splitOk = dEq(remaining, '0') && payments.every((p) => isValidDecimal(p.amount) && dIsPos(p.amount))
   const creditOk = saleMode === 'WHOLESALE' && !!customer && !customer.credit?.on_hold
-  const canPost = quoteFresh && !isPosting && (mode === 'cash' ? cashOk : mode === 'split' ? splitOk : creditOk)
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+  const backdated = !!saleDate && saleDate !== today
+  const dateOk = !backdated || (saleDate < today && backdateReason.trim().length > 0)
+  const canPost = quoteFresh && !isPosting && dateOk && (mode === 'cash' ? cashOk : mode === 'split' ? splitOk : creditOk)
 
   function updateTender(index: number, patch: Partial<TenderLine>) {
     setPayments(payments.map((p, i) => (i === index ? { ...p, ...patch } : p)))
@@ -334,6 +342,37 @@ export function PaymentPanel({
               <p className="text-rose-700 font-bold">
                 Please select a customer account first (F5).
               </p>
+            )}
+          </div>
+        )}
+
+        {canBackdate && !offline && (
+          <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
+            <label className="font-bold text-slate-700 block" htmlFor="sale-date">
+              Sale date <span className="font-medium text-slate-500">(leave as today unless this sale was not recorded on the day)</span>
+            </label>
+            <input
+              id="sale-date"
+              type="date"
+              max={today}
+              value={saleDate || today}
+              onChange={(e) => setSaleDate(e.target.value === today ? '' : e.target.value)}
+              className="h-9 px-2 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-800"
+            />
+            {backdated && (
+              <>
+                <input
+                  type="text"
+                  value={backdateReason}
+                  maxLength={255}
+                  onChange={(e) => setBackdateReason(e.target.value)}
+                  placeholder="Why was it not recorded on the day? (required)"
+                  className="w-full h-9 px-2 rounded-lg bg-white border border-slate-200 text-xs text-slate-800"
+                />
+                <p className="text-amber-800 font-semibold">
+                  This sale will be dated {saleDate}. Stock comes from batches on hand today and prices are today's.
+                </p>
+              </>
             )}
           </div>
         )}

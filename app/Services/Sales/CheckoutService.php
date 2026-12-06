@@ -21,6 +21,7 @@ use App\Services\Inventory\FefoAllocator;
 use App\Services\Inventory\StockLedgerService;
 use App\Services\Pricing\PriceQuoteService;
 use App\Services\Tax\EtimsService;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class CreditLimitExceededException extends \RuntimeException
@@ -80,7 +81,7 @@ class CheckoutService
      * @param  array{
      *     store_id?: string, user_id: int, idempotency_key: string, terminal_id?: ?string, sub_type?: ?string,
      *     payments?: list<array{method: string, reference?: ?string, amount: string}>,
-     *     approved_by?: ?int,
+     *     approved_by?: ?int, effective_at?: ?Carbon, backdate_reason?: ?string,
      * }  $meta
      */
     public function checkoutFromQuote(string $quoteId, array $meta): Sale
@@ -147,6 +148,8 @@ class CheckoutService
             'idempotency_key' => $meta['idempotency_key'],
             'lines' => $lines,
             'payments' => $meta['payments'] ?? [],
+            'effective_at' => $meta['effective_at'] ?? null,
+            'backdate_reason' => $meta['backdate_reason'] ?? null,
         ]);
     }
 
@@ -163,7 +166,13 @@ class CheckoutService
      *         batch_id?: ?string, override_reason?: ?string,
      *     }>,
      *     payments?: list<array{method: string, reference?: ?string, amount: string}>,
+     *     effective_at?: ?Carbon, backdate_reason?: ?string,
      * }  $data
+     *
+     * A sale entered after the fact carries `effective_at`: the moment it really happened.
+     * That date drives posted_at, the payments, the receivable, the stock ledger rows, the
+     * journal entry and the eTIMS invoice date. Stock is still taken from the batches on
+     * hand today (FEFO as of now, no shelf-life margin, since the goods are already gone).
      */
     public function checkout(array $data): Sale
     {
@@ -172,6 +181,8 @@ class CheckoutService
         }
 
         return DB::transaction(function () use ($data) {
+            $effectiveAt = $data['effective_at'] ?? now();
+            $isBackdated = ! $effectiveAt->isSameDay(now());
             $store = Store::findOrFail($data['store_id']);
             if (! $store->is_sellable) {
                 throw new StoreNotSellableException($store->code);
@@ -197,10 +208,13 @@ class CheckoutService
                 'status' => 'POSTED',
                 'subtotal' => '0', 'discount_total' => '0', 'tax_total' => '0', 'grand_total' => '0', 'cost_total' => '0',
                 'idempotency_key' => $data['idempotency_key'],
-                'posted_at' => now(),
+                'posted_at' => $effectiveAt,
             ]);
 
             foreach ($data['lines'] as $i => $lineData) {
+                if ($isBackdated) {
+                    $lineData['min_shelf_life_days'] = 0;
+                }
                 [$lineTotals, $lineCost] = $this->postLine($sale, $store, $i + 1, $lineData);
                 $subtotal = bcadd($subtotal, $lineTotals['list_amount'], 4);
                 $discountTotal = bcadd($discountTotal, $lineTotals['discount_amount'], 4);
@@ -215,17 +229,17 @@ class CheckoutService
                 'tax_total' => $taxTotal, 'grand_total' => $grandTotal, 'cost_total' => $costTotal,
             ]);
 
-            [$paidByMethod, $creditAmount] = $this->postPayments($sale, $grandTotal, $data['payments'] ?? []);
+            [$paidByMethod, $creditAmount] = $this->postPayments($sale, $grandTotal, $data['payments'] ?? [], $effectiveAt);
 
             if (bccomp($creditAmount, '0', 4) > 0) {
-                $this->postCredit($sale, $creditAmount);
+                $this->postCredit($sale, $creditAmount, $effectiveAt);
             }
 
             $journalLines = $this->journalMapper->buildLines($sale->fresh(['lines']), $paidByMethod, $creditAmount);
             $this->journalPoster->post([
                 'organisation_id' => $data['organisation_id'],
                 'branch_id' => $data['branch_id'],
-                'entry_date' => now(),
+                'entry_date' => $effectiveAt,
                 'source_doc_type' => 'sale',
                 'source_doc_id' => $sale->id,
                 'narration' => "Sale {$sale->doc_number}",
@@ -239,6 +253,24 @@ class CheckoutService
                 'reference' => $sale->doc_number,
                 'after_json' => ['grand_total' => $grandTotal, 'sale_mode' => $sale->sale_mode, 'quote_id' => $data['quote_id'] ?? null],
             ]);
+
+            if ($isBackdated) {
+                // The entry time is the audit row's own occurred_at; the effective date is what the books carry.
+                AuditLog::record('SALE_BACKDATED', 'sale', $sale->id, [
+                    'user_id' => $data['user_id'],
+                    'branch_id' => $data['branch_id'],
+                    'terminal_id' => $data['terminal_id'] ?? null,
+                    'reference' => $sale->doc_number,
+                    'reason' => $data['backdate_reason'] ?? null,
+                    'after_json' => [
+                        'effective_date' => $effectiveAt->toDateString(),
+                        'effective_at' => $effectiveAt->toIso8601String(),
+                        'entered_at' => now()->toIso8601String(),
+                        'entered_by' => $data['user_id'],
+                        'grand_total' => $grandTotal,
+                    ],
+                ]);
+            }
 
             // Part 13.6 — fiscalisation is queued after commit and never blocks the sale.
             app(EtimsService::class)->queue($sale);
@@ -333,6 +365,7 @@ class CheckoutService
                 'source_doc_line_id' => $saleLine->id,
                 'user_id' => $sale->user_id,
                 'branch_id' => $sale->branch_id,
+                'txn_datetime' => $sale->posted_at,
             ]);
         }
 
@@ -353,7 +386,7 @@ class CheckoutService
     /**
      * @return array{0: array<string, string>, 1: string} [paidByMethod, creditAmount]
      */
-    private function postPayments(Sale $sale, string $grandTotal, array $payments): array
+    private function postPayments(Sale $sale, string $grandTotal, array $payments, Carbon $at): array
     {
         $paidByMethod = [];
         $totalPaid = '0.0000';
@@ -367,7 +400,7 @@ class CheckoutService
                 'reference' => $p['reference'] ?? null,
                 'amount' => $p['amount'],
                 'received_by' => $sale->user_id,
-                'received_at' => now(),
+                'received_at' => $at,
             ]);
 
             PaymentAllocation::create([
@@ -393,7 +426,7 @@ class CheckoutService
         return [$paidByMethod, $creditAmount];
     }
 
-    private function postCredit(Sale $sale, string $creditAmount): void
+    private function postCredit(Sale $sale, string $creditAmount, Carbon $at): void
     {
         if (! $sale->customer_id) {
             throw new \RuntimeException('A credit balance requires a customer on the sale.');
@@ -430,7 +463,7 @@ class CheckoutService
             'amount' => $creditAmount,
             'balance_after' => $newBalance,
             'branch_id' => $sale->branch_id,
-            'created_at' => now(),
+            'created_at' => $at,
         ]);
 
         $credit->update(['current_balance' => $newBalance]);

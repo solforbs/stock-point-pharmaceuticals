@@ -119,6 +119,9 @@ type CartState = {
   unconfirmed: { key: string; signature: string } | null
   postedPayments: TenderLine[]
   cashTendered: string
+  /** YYYY-MM-DD the sale really happened; '' means today. Needs sale.backdate. */
+  saleDate: string
+  backdateReason: string
   heldCarts: HeldCart[]
   modeSwitchNote: ModeSwitchNote | null
   lineCounter: number
@@ -143,6 +146,8 @@ type CartState = {
   expireQuote: () => void
   setPayments: (payments: TenderLine[]) => void
   setCashTendered: (value: string) => void
+  setSaleDate: (saleDate: string) => void
+  setBackdateReason: (reason: string) => void
   setStatus: (status: CartStatus) => void
   setCheckoutError: (error: NormalisedApiError | null) => void
   setPriceChange: (change: PriceChange | null) => void
@@ -260,6 +265,8 @@ const emptyCart = {
   unconfirmed: null,
   postedPayments: [] as TenderLine[],
   cashTendered: '',
+  saleDate: '',
+  backdateReason: '',
   modeSwitchNote: null,
 }
 
@@ -421,6 +428,8 @@ export const useCartStore = create<CartState>((set, get) => ({
 
   setPayments: (payments) => set({ payments, checkoutError: null }),
   setCashTendered: (cashTendered) => set({ cashTendered }),
+  setSaleDate: (saleDate) => set({ saleDate, checkoutError: null }),
+  setBackdateReason: (backdateReason) => set({ backdateReason }),
   setStatus: (status) => set({ status }),
   setCheckoutError: (checkoutError) => set({ checkoutError }),
   setPriceChange: (priceChange) => set({ priceChange }),

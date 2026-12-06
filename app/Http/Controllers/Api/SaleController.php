@@ -15,6 +15,7 @@ use App\Services\Sales\VoidSaleService;
 use App\Services\Tenancy\TenantRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -100,6 +101,8 @@ class SaleController extends ApiController
             'terminal_id' => ['nullable', 'string', 'max:50'],
             'sub_type' => ['nullable', 'string', 'max:30'],
             'approve' => ['nullable', 'boolean'],
+            'sale_date' => ['nullable', 'date_format:Y-m-d'],
+            'backdate_reason' => ['nullable', 'string', 'max:255'],
             'payments' => ['nullable', 'array'],
             'payments.*.method' => ['required', 'in:CASH,MPESA,BANK,CARD,CHEQUE'],
             'payments.*.amount' => ['required', 'numeric', 'gt:0'],
@@ -109,6 +112,19 @@ class SaleController extends ApiController
         $key = $this->idempotencyKey($request);
         if ($existing = Sale::where('idempotency_key', $key)->first()) {
             return response()->json($existing->load('lines.batchAllocations'))->header('X-Idempotent-Replay', 'true');
+        }
+
+        $effectiveAt = null;
+        if (! empty($data['sale_date']) && $data['sale_date'] !== today()->toDateString()) {
+            if ($data['sale_date'] > today()->toDateString()) {
+                return $this->error('SALE_DATE_IN_FUTURE', 'A sale cannot be dated in the future.', 422);
+            }
+            $this->requirePermission($request, 'sale.backdate');
+            if (blank($data['backdate_reason'] ?? null)) {
+                return $this->error('BACKDATE_REASON_REQUIRED', 'Say why this sale was not recorded on the day.', 422);
+            }
+            // The date the sale happened, at the time it was keyed in, so ordering within the day holds.
+            $effectiveAt = Carbon::parse($data['sale_date'])->setTimeFrom(now());
         }
 
         $approvedBy = null;
@@ -125,6 +141,8 @@ class SaleController extends ApiController
             'idempotency_key' => $key,
             'payments' => array_map(fn ($p) => ['method' => $p['method'], 'amount' => (string) $p['amount'], 'reference' => $p['reference'] ?? null], $data['payments'] ?? []),
             'approved_by' => $approvedBy,
+            'effective_at' => $effectiveAt,
+            'backdate_reason' => $data['backdate_reason'] ?? null,
         ]);
 
         return response()->json($sale, 201);

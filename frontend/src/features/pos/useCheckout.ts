@@ -46,6 +46,8 @@ export function useCheckout(user: CurrentUser | null | undefined) {
           terminal_id: s.terminalId || null,
           payments: s.payments.map((p) => ({ method: p.method, amount: p.amount, reference: p.reference || null })),
           approve: approve || undefined,
+          sale_date: s.saleDate || undefined,
+          backdate_reason: s.saleDate ? s.backdateReason.trim() || undefined : undefined,
         },
         withIdempotency(s.checkoutKey),
       )
