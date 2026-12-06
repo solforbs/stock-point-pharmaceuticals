@@ -34,6 +34,7 @@ use App\Services\Procurement\TradeTerms;
 use App\Services\Tenancy\TenantRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -483,6 +484,7 @@ class ProcurementController extends ApiController
             'store_id' => ['required', 'uuid', TenantRules::exists('stores')],
             'is_emergency' => ['nullable', 'boolean'],
             'delivery_note_number' => ['nullable', 'string', 'max:100'],
+            'received_on' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:today'],
             'verification_override_reason' => ['nullable', 'string', 'min:5', 'max:500'],
             'lines' => ['required', 'array', 'min:1'],
             'lines.*.purchase_order_line_id' => ['nullable', 'uuid', TenantRules::exists('purchase_order_lines')],
@@ -582,6 +584,10 @@ class ProcurementController extends ApiController
                 'status' => 'DRAFT',
                 'is_emergency' => (bool) ($data['is_emergency'] ?? false),
                 'received_by' => $request->user()->id,
+                // A delivery keyed in after the day it arrived keeps the day it arrived.
+                'received_at' => empty($data['received_on']) || $data['received_on'] === today()->toDateString()
+                    ? null
+                    : Carbon::parse($data['received_on'])->setTimeFrom(now()),
             ]);
 
             // The order's transport, shared per unit across its lines, is part of

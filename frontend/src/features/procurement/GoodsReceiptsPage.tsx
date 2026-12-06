@@ -146,6 +146,8 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
   const [supplierId, setSupplierId] = useState('')
   const [storeId, setStoreId] = useState('')
   const [emergency, setEmergency] = useState(false)
+  const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
+  const [receivedOn, setReceivedOn] = useState(todayIso)
   const [lines, setLines] = useState<GrnLine[]>([])
   const effectiveStore = storeId || stores.data?.find((s) => s.store_type === 'MAIN')?.id || stores.data?.[0]?.id || ''
 
@@ -186,6 +188,7 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
         supplier_id: supplierId,
         store_id: effectiveStore,
         is_emergency: emergency,
+        received_on: receivedOn || undefined,
         lines: lines.map((l) => ({
           purchase_order_line_id: emergency ? null : l.purchase_order_line_id,
           product_id: l.product_id,
@@ -305,6 +308,9 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
               <Select value={effectiveStore} onChange={(e) => setStoreId(e.target.value)}>
                 {(stores.data ?? []).map((s) => (<option key={s.id} value={s.id}>{s.code} · {s.name}</option>))}
               </Select>
+            </Field>
+            <Field label="Date received" required>
+              <input type="date" value={receivedOn} max={todayIso} onChange={(e) => setReceivedOn(e.target.value)} className="ui-input h-9" />
             </Field>
             {emergency && (
               <Field label="Supplier" required className="sm:col-span-3">

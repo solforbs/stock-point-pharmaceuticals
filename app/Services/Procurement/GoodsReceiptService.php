@@ -82,6 +82,7 @@ class GoodsReceiptService
                     'source_doc_line_id' => $line->id,
                     'user_id' => $userId,
                     'branch_id' => $receipt->branch_id,
+                    'txn_datetime' => $receipt->received_at ?? now(),
                 ]);
 
                 // Stock whose batch/expiry disagreed with the supplier's documents is held
