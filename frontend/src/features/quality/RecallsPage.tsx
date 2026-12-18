@@ -204,12 +204,12 @@ function RecallDrawer({ id, onClose }: { id: string | null; onClose: () => void 
                     <td className="tabular font-semibold font-mono">{b.batch?.batch_number ?? b.batch_id.slice(0, 8)}{b.batch && <div className="text-xs text-slate-500"><StatusBadge status={b.batch.status} /></div>}</td>
                     <td>{b.product?.name ?? '—'}</td>
                     <td>{titleCase(b.status_before) || '—'}</td>
-                    <td className="text-right"><QtyCell value={b.on_hand_at_scope} /></td>
-                    <td className="text-right"><QtyCell value={b.on_hand_now} /></td>
-                    <td className="text-right"><QtyCell value={b.distributed_qty} /></td>
-                    <td className="text-right"><QtyCell value={b.recovered_qty} /></td>
-                    <td className="text-right"><QtyCell value={b.outstanding_qty} className={Number(b.outstanding_qty) > 0 ? 'text-rose-600 font-bold' : ''} /></td>
-                    <td className="text-right"><QtyCell value={b.disposed_qty} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={b.on_hand_at_scope} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={b.on_hand_now} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={b.distributed_qty} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={b.recovered_qty} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={b.outstanding_qty} className={Number(b.outstanding_qty) > 0 ? 'text-rose-600 font-bold' : ''} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={b.disposed_qty} /></td>
                     <td className="tabular font-mono text-xs text-slate-600">{b.stock_by_store.map((s) => `${s.store_code ?? s.store_id.slice(0, 6)} ${formatQty(s.on_hand)}`).join(', ') || '—'}</td>
                   </tr>
                 ))}

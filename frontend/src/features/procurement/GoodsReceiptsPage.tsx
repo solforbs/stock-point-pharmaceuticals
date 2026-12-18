@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { PackageCheck, Plus, Trash2, Truck } from 'lucide-react'
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { PdfDownloadButton } from '../../components/PdfDownloadButton'
 import { GrnExcelButton } from './GrnExcelButton'
@@ -14,13 +14,15 @@ import { Pagination } from '../../components/ui/Pagination'
 import { InlineError, LoadingSkeleton } from '../../components/ui/States'
 import { StatusBadge } from '../../components/ui/StatusBadge'
 import { Button, DescriptionList, DrawerFooter, Field, FormSection, PrimaryAction, Select } from '../../components/ui/primitives'
-import { apiGet, apiPost } from '../../lib/api'
+import { apiDelete, apiGet, apiPost, apiPut } from '../../lib/api'
 import { formatDate, formatDateTime } from '../../lib/format'
 import { usePurchaseOrder, useStores, useSuppliers, useTaxCodes } from '../../lib/hooks'
 import { usePermission } from '../../lib/permissions'
 import { toast } from '../../lib/toast'
 import type { GoodsReceipt, Paginated, Product, PurchaseOrder } from '../../lib/types'
+import { DraftConflictBanner, DraftSaveStatus } from './DraftSaveStatus'
 import { SellingPricesPanel } from './SellingPricesPanel'
+import { asDraftConflict, useDraftAutosave } from './useDraftAutosave'
 import { decimalInput, netFromTrade, tradeTermsLabel } from './tradeTerms'
 
 type GrnLine = {
@@ -68,8 +70,31 @@ export default function GoodsReceiptsPage() {
   const [status, setStatus] = useState('')
   const [supplierFilter, setSupplierFilter] = useState('')
   const [page, setPage] = useState(1)
-  const [creating, setCreating] = useState(!!params.get('po'))
+  const queryClient = useQueryClient()
+  // The draft open in the form. A new receipt is opened straight away, so no work is held only in the window.
+  const [draftId, setDraftId] = useState<string | null>(null)
   const selectedId = params.get('receipt')
+
+  const startDraft = useMutation({
+    meta: { silent: true },
+    mutationFn: (purchaseOrderId: string | null) => apiPost<GoodsReceipt>('/api/goods-receipts/drafts', { purchase_order_id: purchaseOrderId }),
+    onSuccess: (grn) => {
+      queryClient.invalidateQueries({ queryKey: ['goods-receipts'] })
+      setDraftId(grn.id)
+    },
+  })
+
+  // A link from a purchase order opens a receipt already against that order.
+  const openedFromOrder = useRef(false)
+  useEffect(() => {
+    const purchaseOrder = params.get('po')
+    if (!purchaseOrder || openedFromOrder.current) return
+    openedFromOrder.current = true
+    startDraft.mutate(purchaseOrder)
+    setParams({})
+    // Runs once for the link that opened the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const list = useQuery({
     queryKey: ['goods-receipts', 'list', status, supplierFilter, page],
@@ -79,22 +104,39 @@ export default function GoodsReceiptsPage() {
 
   const columns: Column<GoodsReceipt>[] = [
     { key: 'doc', header: 'Document', render: (g) => <span className="font-semibold tabular">{g.doc_number}</span>, sortValue: (g) => g.doc_number },
-    { key: 'po', header: 'Purchase order', render: (g) => (g.purchase_order ? <span className="tabular">{g.purchase_order.doc_number}</span> : <StatusBadge status="EMERGENCY" tone="amber" label="Emergency" />) },
+    {
+      key: 'po',
+      header: 'Purchase order',
+      render: (g) =>
+        g.purchase_order ? (
+          <span className="tabular">{g.purchase_order.doc_number}</span>
+        ) : g.status === 'DRAFT' ? (
+          <span className="text-xs text-slate-500">Not chosen yet</span>
+        ) : (
+          <StatusBadge status="EMERGENCY" tone="amber" label="Emergency" />
+        ),
+    },
     { key: 'supplier', header: 'Supplier', render: (g) => g.supplier?.name ?? '—', sortValue: (g) => g.supplier?.name ?? '' },
     { key: 'store', header: 'Store', render: (g) => g.store?.code ?? '—' },
     { key: 'status', header: 'Status', render: (g) => <StatusBadge status={g.status} /> },
-    { key: 'lines', header: 'Lines', align: 'right', render: (g) => <span className="tabular">{g.lines_count ?? '—'}</span> },
+    {
+      key: 'lines',
+      header: 'Lines',
+      align: 'right',
+      render: (g) => <span className="tabular">{g.status === 'DRAFT' ? ((g.draft_payload?.lines as unknown[] | undefined)?.length ?? 0) : (g.lines_count ?? '—')}</span>,
+    },
     { key: 'received', header: 'Received', render: (g) => formatDateTime(g.received_at ?? g.created_at), sortValue: (g) => g.received_at ?? g.created_at ?? '' },
     {
       key: 'pdf',
       header: 'Download',
       align: 'right',
-      render: (g) => (
-        <span className="inline-flex gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-          <PdfDownloadButton url={`/api/goods-receipts/${g.id}/pdf`} filename={g.doc_number} label="PDF" />
-          <GrnExcelButton id={g.id} docNumber={g.doc_number} />
-        </span>
-      ),
+      render: (g) =>
+        g.status === 'DRAFT' ? null : (
+          <span className="inline-flex gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+            <PdfDownloadButton url={`/api/goods-receipts/${g.id}/pdf`} filename={g.doc_number} label="PDF" />
+            <GrnExcelButton id={g.id} docNumber={g.doc_number} />
+          </span>
+        ),
     },
   ]
 
@@ -107,7 +149,7 @@ export default function GoodsReceiptsPage() {
         actions={
           canCreate ? (
             <div id="tour-grn-new">
-              <PrimaryAction icon={Plus} onClick={() => setCreating(true)}>
+              <PrimaryAction icon={Plus} onClick={() => startDraft.mutate(params.get('po'))} disabled={startDraft.isPending}>
                 New goods receipt
               </PrimaryAction>
             </div>
@@ -121,16 +163,142 @@ export default function GoodsReceiptsPage() {
         </FilterBar>
       </div>
       <div id="tour-grn-table" className="ui-card">
-        <DataTable columns={columns} rows={list.data?.data} rowKey={(g) => g.id} isLoading={list.isLoading} error={list.error} onRetry={() => list.refetch()} onRowClick={(g) => setParams({ receipt: g.id })} selectedKey={selectedId} emptyTitle="No goods receipts" />
+        <DataTable columns={columns} rows={list.data?.data} rowKey={(g) => g.id} isLoading={list.isLoading} error={list.error} onRetry={() => list.refetch()} onRowClick={(g) => (g.status === 'DRAFT' ? setDraftId(g.id) : setParams({ receipt: g.id }))} selectedKey={draftId ?? selectedId} emptyTitle="No goods receipts" />
         <Pagination page={list.data} onPage={setPage} />
       </div>
-      <NewReceiptDrawer open={creating} initialPo={params.get('po')} onClose={() => { setCreating(false); if (params.get('po')) setParams({}) }} onCreated={(g) => setParams({ receipt: g.id })} />
+      {draftId && (
+        <GoodsReceiptDraftDrawer
+          id={draftId}
+          onClose={() => {
+            setDraftId(null)
+            queryClient.invalidateQueries({ queryKey: ['goods-receipts'] })
+          }}
+          onPosted={(grn) => {
+            setDraftId(null)
+            setParams({ receipt: grn.id })
+          }}
+        />
+      )}
       <ReceiptDrawer id={selectedId} onClose={() => setParams({})} />
     </Page>
   )
 }
 
-function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boolean; initialPo: string | null; onClose: () => void; onCreated: (g: GoodsReceipt) => void }) {
+/** The goods receipt form while it is a draft: the same fields as a receipt, saved as they are typed. */
+type GrnDraftForm = {
+  purchase_order_id: string
+  supplier_id: string
+  store_id: string
+  is_emergency: boolean
+  received_on: string
+  lines: GrnLine[]
+}
+
+/** The form as the server's draft holds it. Unfilled values come back as nulls; they read as blanks. */
+function readGrnForm(grn: GoodsReceipt): GrnDraftForm {
+  const payload = (grn.draft_payload ?? {}) as Partial<Omit<GrnDraftForm, 'lines'>> & { lines?: Array<Record<string, unknown>> }
+  return {
+    purchase_order_id: payload.purchase_order_id ?? grn.purchase_order_id ?? '',
+    supplier_id: payload.supplier_id ?? grn.supplier_id ?? '',
+    store_id: payload.store_id ?? grn.store_id ?? '',
+    is_emergency: payload.is_emergency ?? grn.is_emergency,
+    received_on: payload.received_on ?? '',
+    lines: (payload.lines ?? []).map((saved, index) => {
+      const line = { ...blankLine() } as Record<string, unknown>
+      for (const field of Object.keys(blankLine())) {
+        if (saved[field] !== undefined && saved[field] !== null) line[field] = saved[field]
+      }
+      return {
+        ...line,
+        key: (saved.key as string | undefined) ?? `${String(saved.product_id ?? 'line')}-${index}`,
+        product_id: (saved.product_id as string | null) ?? '',
+        product_label: (saved.product_label as string | undefined) ?? '',
+        uom_id: (saved.uom_id as string | null) ?? '',
+        uom_options: (saved.uom_options as GrnLine['uom_options'] | undefined) ?? [],
+        is_extra_batch: saved.is_extra_batch === true,
+      } as unknown as GrnLine
+    }),
+  }
+}
+
+/** Every field of the form, as the autosave sends it. */
+function grnDraftBody(form: GrnDraftForm, baseRevision: number) {
+  return {
+    base_revision: baseRevision,
+    purchase_order_id: form.is_emergency ? null : form.purchase_order_id || null,
+    supplier_id: form.supplier_id || null,
+    store_id: form.store_id || null,
+    is_emergency: form.is_emergency,
+    received_on: form.received_on || null,
+    lines: form.lines,
+  }
+}
+
+/** The body that posts the draft: the receipt as it is checked, with the rules applied in full. */
+function grnPostBody(form: GrnDraftForm, baseRevision: number, options: { defaultStoreId: string; todayIso: string; canSetPrices: boolean }) {
+  return {
+    base_revision: baseRevision,
+    purchase_order_id: form.is_emergency ? null : form.purchase_order_id || null,
+    supplier_id: form.supplier_id,
+    store_id: form.store_id || options.defaultStoreId,
+    is_emergency: form.is_emergency,
+    received_on: form.received_on || options.todayIso,
+    lines: form.lines.map((l) => ({
+      purchase_order_line_id: form.is_emergency ? null : l.purchase_order_line_id,
+      product_id: l.product_id,
+      uom_id: l.uom_id,
+      qty_delivered: l.qty_delivered,
+      qty_accepted: l.qty_accepted,
+      qty_rejected: l.qty_rejected || '0',
+      rejection_reason: l.rejection_reason || null,
+      batch_number: l.batch_number,
+      brand_name: l.brand_name.trim() || null,
+      expiry_date: l.expiry_date,
+      manufacture_date: l.manufacture_date || null,
+      unit_cost: l.unit_cost,
+      trade_price: l.trade_price || null,
+      discount_pct: l.trade_price ? l.discount_pct || '0' : null,
+      vat: l.vat || null,
+      temperature_on_arrival: l.temperature_on_arrival || null,
+      coa_received: l.coa_received,
+      ...(options.canSetPrices ? { selling_prices: sellingPriceEntries(l) } : {}),
+    })),
+  }
+}
+
+export interface GoodsReceiptDraftDrawerProps {
+  id: string
+  onClose: () => void
+  onPosted: (grn: GoodsReceipt) => void
+}
+
+/** A goods receipt still being entered. It is saved as it is typed, so closing the form loses nothing. */
+function GoodsReceiptDraftDrawer({ id, onClose, onPosted }: GoodsReceiptDraftDrawerProps) {
+  const draft = useQuery({
+    queryKey: ['goods-receipts', id],
+    queryFn: () => apiGet<GoodsReceipt>(`/api/goods-receipts/${id}`),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  })
+
+  if (draft.isPending) {
+    return (
+      <Drawer open onClose={onClose} title="Opening draft…" width={1180}>
+        <LoadingSkeleton rows={4} />
+      </Drawer>
+    )
+  }
+  if (draft.isError || draft.data.status !== 'DRAFT') {
+    return (
+      <Drawer open onClose={onClose} title="Goods receipt draft" width={1180}>
+        <InlineError error={draft.error ?? new Error('This goods receipt has already been posted, so it is no longer a draft.')} />
+      </Drawer>
+    )
+  }
+  return <GoodsReceiptDraftForm key={draft.data.id} draft={draft.data} onClose={onClose} onPosted={onPosted} />
+}
+
+function GoodsReceiptDraftForm({ draft, onClose, onPosted }: { draft: GoodsReceipt } & Omit<GoodsReceiptDraftDrawerProps, 'id'>) {
   const queryClient = useQueryClient()
   const stores = useStores()
   const suppliers = useSuppliers()
@@ -141,27 +309,53 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
     const code = (taxCodes.data ?? []).find((t) => t.id === taxCodeId)?.code
     return code === 'VAT_STD' ? 'STANDARD' : code === 'VAT_ZERO' ? 'ZERO' : ''
   }
-  const [pricesOpen, setPricesOpen] = useState<string | null>(null)
-  const [poId, setPoId] = useState(initialPo ?? '')
-  const [supplierId, setSupplierId] = useState('')
-  const [storeId, setStoreId] = useState('')
-  const [emergency, setEmergency] = useState(false)
   const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10)
-  const [receivedOn, setReceivedOn] = useState(todayIso)
-  const [lines, setLines] = useState<GrnLine[]>([])
-  const effectiveStore = storeId || stores.data?.find((s) => s.store_type === 'MAIN')?.id || stores.data?.[0]?.id || ''
 
-  const pos = useQuery({ queryKey: ['purchase-orders', 'receivable'], queryFn: () => apiGet<Paginated<PurchaseOrder>>('/api/purchase-orders', { per_page: 200 }), enabled: open })
+  const autosave = useDraftAutosave<GrnDraftForm>({
+    storageKey: `goods-receipt:${draft.id}`,
+    saved: readGrnForm(draft),
+    revision: draft.draft_revision ?? 0,
+    save: async (form, baseRevision) => {
+      try {
+        const saved = await apiPut<GoodsReceipt>(`/api/goods-receipts/${draft.id}/draft`, grnDraftBody(form, baseRevision))
+        return saved.draft_revision ?? baseRevision + 1
+      } catch (error) {
+        throw asDraftConflict(error)
+      }
+    },
+  })
+
+  const form = autosave.value
+  const setForm = (patch: Partial<GrnDraftForm>) => autosave.setValue((current) => ({ ...current, ...patch }))
+  const poId = form.purchase_order_id
+  const supplierId = form.supplier_id
+  const setSupplierId = (supplier_id: string) => setForm({ supplier_id })
+  const storeId = form.store_id
+  const setStoreId = (store_id: string) => setForm({ store_id })
+  const emergency = form.is_emergency
+  const receivedOn = form.received_on || todayIso
+  const setReceivedOn = (received_on: string) => setForm({ received_on })
+  const lines = form.lines
+  const setLines = (next: GrnLine[]) => setForm({ lines: next })
+  const [pricesOpen, setPricesOpen] = useState<string | null>(null)
+  const defaultStoreId = stores.data?.find((s) => s.store_type === 'MAIN')?.id || stores.data?.[0]?.id || ''
+  const effectiveStore = storeId || defaultStoreId
+
+  const pos = useQuery({ queryKey: ['purchase-orders', 'receivable'], queryFn: () => apiGet<Paginated<PurchaseOrder>>('/api/purchase-orders', { per_page: 200 }) })
   const receivable = (pos.data?.data ?? []).filter((po) => ['APPROVED', 'SENT', 'PARTIALLY_RECEIVED'].includes(po.status))
   const po = usePurchaseOrder(emergency ? null : poId || null)
 
-  // Prefill every line from the PO (GET /api/purchase-orders/{id}): product, purchase UOM, ordered qty and price.
-  useEffect(() => {
-    const detail = po.data
-    if (!detail) return
-    setSupplierId(detail.supplier_id)
-    setLines(
-      (detail.lines ?? []).map((l) => ({
+  /** Choosing an order fills its lines (product, unit, ordered quantity, price) for the receiving bay to check. */
+  async function choosePurchaseOrder(nextPoId: string) {
+    if (!nextPoId) {
+      setForm({ purchase_order_id: '', lines: [] })
+      return
+    }
+    const detail = await apiGet<PurchaseOrder>(`/api/purchase-orders/${nextPoId}`)
+    setForm({
+      purchase_order_id: nextPoId,
+      supplier_id: detail.supplier_id ?? '',
+      lines: (detail.lines ?? []).map((l) => ({
         key: l.id,
         ...blankLine(),
         purchase_order_line_id: l.id,
@@ -177,40 +371,34 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
         discount_pct: l.discount_pct != null ? String(Number(l.discount_pct)) : '',
         vat: vatOf(l.product?.tax_code_id),
       })),
-    )
-  }, [po.data])
+    })
+  }
 
-  const create = useMutation({
-    meta: { silent: true },
-    mutationFn: () =>
-      apiPost<GoodsReceipt>('/api/goods-receipts', {
-        purchase_order_id: emergency ? null : poId || null,
-        supplier_id: supplierId,
-        store_id: effectiveStore,
-        is_emergency: emergency,
-        received_on: receivedOn || undefined,
-        lines: lines.map((l) => ({
-          purchase_order_line_id: emergency ? null : l.purchase_order_line_id,
-          product_id: l.product_id,
-          uom_id: l.uom_id,
-          qty_delivered: l.qty_delivered,
-          qty_accepted: l.qty_accepted,
-          qty_rejected: l.qty_rejected || '0',
-          rejection_reason: l.rejection_reason || null,
-          batch_number: l.batch_number,
-          brand_name: l.brand_name.trim() || null,
-          expiry_date: l.expiry_date,
-          manufacture_date: l.manufacture_date || null,
-          unit_cost: l.unit_cost,
-          trade_price: l.trade_price || null,
-          discount_pct: l.trade_price ? l.discount_pct || '0' : null,
-          vat: l.vat || null,
-          temperature_on_arrival: l.temperature_on_arrival || null,
-          coa_received: l.coa_received,
-          ...(canSetPrices ? { selling_prices: sellingPriceEntries(l) } : {}),
-        })),
-      }),
+  // A receipt opened from an order fills its lines the first time it is shown.
+  const prefilled = useRef(false)
+  useEffect(() => {
+    if (prefilled.current || emergency || !poId || lines.length > 0) return
+    prefilled.current = true
+    void choosePurchaseOrder(poId)
+    // Runs once, when the draft is first shown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const reloadSaved = useMutation({
+    mutationFn: () => apiGet<GoodsReceipt>(`/api/goods-receipts/${draft.id}`),
+    onSuccess: (fresh) => autosave.reload(readGrnForm(fresh), fresh.draft_revision ?? 0),
+  })
+
+  const post = useMutation({
+    mutationFn: async () => {
+      if (!(await autosave.flush())) {
+        throw new Error('Not every change is saved yet. Resolve the save status, then post again.')
+      }
+      const current = autosave.snapshot()
+      return apiPost<GoodsReceipt>(`/api/goods-receipts/${draft.id}/post`, grnPostBody(current.value, current.revision, { defaultStoreId, todayIso, canSetPrices }))
+    },
     onSuccess: (grn) => {
+      autosave.finish()
       queryClient.setQueryData(['goods-receipts', grn.id], grn)
       queryClient.invalidateQueries({ queryKey: ['goods-receipts'] })
       queryClient.invalidateQueries({ queryKey: ['inventory'] })
@@ -219,10 +407,17 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
       queryClient.invalidateQueries({ queryKey: ['selling-prices'] })
       queryClient.invalidateQueries({ queryKey: ['price-lists'] })
       toast.success(`Goods receipt ${grn.doc_number} posted`, 'Batches created as PENDING QC; release them in Batches & Expiry.')
-      setLines([])
-      setPoId('')
+      onPosted(grn)
+    },
+  })
+
+  const discard = useMutation({
+    mutationFn: () => apiDelete(`/api/goods-receipts/${draft.id}/draft`),
+    onSuccess: () => {
+      autosave.finish()
+      queryClient.invalidateQueries({ queryKey: ['goods-receipts'] })
+      toast.success(`${draft.doc_number} discarded`)
       onClose()
-      onCreated(grn)
     },
   })
 
@@ -274,23 +469,31 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
 
   return (
     <Drawer
-      open={open}
+      open
       onClose={onClose}
-      title="New Goods Receipt (GRN)"
-      subtitle="Verify delivered quantities, batch numbers, expiry dates and temperatures"
+      title={`Goods receipt ${draft.doc_number}`}
+      subtitle="Draft: saved as you type. Post it once the delivery has been checked."
       width={1180}
       footer={
         <DrawerFooter
           badge={`${lines.length} lines`}
+          summary={<DraftSaveStatus status={autosave.status} savedAt={autosave.savedAt} errorMessage={autosave.errorMessage} restoredFromDevice={autosave.restoredFromDevice} />}
           onCancel={onClose}
-          onSubmit={() => create.mutate()}
+          onSubmit={() => post.mutate()}
           submitLabel="Post goods receipt"
-          disabled={!valid || create.isPending}
-          isPending={create.isPending}
-        />
+          disabled={!valid || post.isPending}
+          isPending={post.isPending}
+        >
+          <Button size="sm" variant="ghost" onClick={() => { if (window.confirm(`Discard ${draft.doc_number}? Nothing has been posted from it, so it is removed for good.`)) discard.mutate() }} className="text-rose-600 hover:bg-rose-50">
+            Discard draft
+          </Button>
+        </DrawerFooter>
       }
     >
       <div className="space-y-4">
+        {autosave.status === 'conflict' && (
+          <DraftConflictBanner busy={reloadSaved.isPending} onLoadSaved={() => reloadSaved.mutate()} onKeepMine={() => autosave.keepMine()} />
+        )}
         <FormSection
           title="Procurement Source & Receiving Store"
           description="Link to an approved purchase order or initiate an emergency audited receipt"
@@ -299,7 +502,7 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
         >
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Field label="Purchase Order" required={!emergency} className="sm:col-span-2">
-              <Select value={poId} disabled={emergency} onChange={(e) => { setPoId(e.target.value); setLines([]) }}>
+              <Select value={poId} disabled={emergency} onChange={(e) => void choosePurchaseOrder(e.target.value)}>
                 <option value="">Choose approved purchase order…</option>
                 {receivable.map((p) => (<option key={p.id} value={p.id}>{p.doc_number} · {p.supplier?.name} · {p.status}</option>))}
               </Select>
@@ -322,7 +525,7 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
             )}
           </div>
           <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 mt-2 cursor-pointer">
-            <input type="checkbox" checked={emergency} onChange={(e) => { setEmergency(e.target.checked); if (e.target.checked) { setPoId(''); setLines([]) } }} className="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+            <input type="checkbox" checked={emergency} onChange={(e) => setForm(e.target.checked ? { is_emergency: true, purchase_order_id: '', lines: [] } : { is_emergency: false })} className="rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
             <span>Emergency receipt without a purchase order (audited log entry created)</span>
           </label>
         </FormSection>
@@ -421,7 +624,7 @@ function NewReceiptDrawer({ open, initialPo, onClose, onCreated }: { open: boole
           )}
         </FormSection>
 
-        {create.isError && <InlineError error={create.error} />}
+        {post.isError && <InlineError error={post.error} />}
       </div>
     </Drawer>
   )
@@ -460,7 +663,7 @@ function ReceiptDrawer({ id, onClose }: { id: string | null; onClose: () => void
       {g && (
         <div className="space-y-4">
           <div className="flex items-center gap-2"><StatusBadge status={g.status} />{g.is_emergency && <StatusBadge status="EMERGENCY" tone="amber" label="Emergency" />}{g.purchase_order && <Link to={`/buy/purchase-orders?po=${g.purchase_order.id}`} className="text-xs text-blue-600 hover:text-blue-700 hover:underline font-semibold">Open purchase order</Link>}<span className="ml-auto inline-flex gap-1">{g.status === 'POSTED' && canCorrect && <Button size="sm" onClick={() => setCorrecting(true)}>Correct</Button>}<PdfDownloadButton url={`/api/goods-receipts/${g.id}/pdf`} filename={g.doc_number} label="Download GRN" /><GrnExcelButton id={g.id} docNumber={g.doc_number} /></span></div>
-          <DescriptionList items={[{ label: 'Supplier', value: g.supplier?.name ?? g.supplier_id.slice(0, 8) }, { label: 'Store', value: g.store?.code ?? g.store_id.slice(0, 8) }]} />
+          <DescriptionList items={[{ label: 'Supplier', value: g.supplier?.name ?? (g.supplier_id ?? '').slice(0, 8) }, { label: 'Store', value: g.store?.code ?? (g.store_id ?? '').slice(0, 8) }]} />
           <table className="ui-table">
             <thead><tr><th>Batch</th><th>Brand</th><th>Expiry</th><th>Batch status</th><th className="text-right">Ordered</th><th className="text-right">Delivered</th><th className="text-right">Accepted</th><th className="text-right">Rejected</th><th className="text-right">Unit cost</th><th className="text-right">Landed cost</th></tr></thead>
             <tbody>
@@ -470,10 +673,10 @@ function ReceiptDrawer({ id, onClose }: { id: string | null; onClose: () => void
                   <td>{l.brand_name || '—'}</td>
                   <td className="tabular">{formatDate(l.expiry_date)}</td>
                   <td>{l.batch ? <StatusBadge status={l.batch.status} /> : '—'}</td>
-                  <td className="text-right"><QtyCell value={l.qty_ordered} /></td>
-                  <td className="text-right"><QtyCell value={l.qty_delivered} /></td>
-                  <td className="text-right"><QtyCell value={l.qty_accepted} /></td>
-                  <td className="text-right"><QtyCell value={l.qty_rejected} />{l.rejection_reason && <div className="text-xs text-slate-500">{l.rejection_reason}</div>}</td>
+                  <td className="text-right"><QtyCell unit={l.purchase_order_line?.uom?.code} value={l.qty_ordered} /></td>
+                  <td className="text-right"><QtyCell unit={l.uom?.code} value={l.qty_delivered} /></td>
+                  <td className="text-right"><QtyCell unit={l.uom?.code} value={l.qty_accepted} /></td>
+                  <td className="text-right"><QtyCell unit={l.uom?.code} value={l.qty_rejected} />{l.rejection_reason && <div className="text-xs text-slate-500">{l.rejection_reason}</div>}</td>
                   <td className="text-right">
                     <MoneyCell value={l.unit_cost} />
                     {tradeTermsLabel(l.trade_price, l.discount_pct) && <div className="text-xs text-slate-500 tabular">{tradeTermsLabel(l.trade_price, l.discount_pct)}</div>}

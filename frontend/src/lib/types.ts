@@ -235,6 +235,7 @@ export type StockBatchRow = {
 }
 
 export type StockStateRow = {
+  unit?: string | null
   product_id: string
   product_code: string
   product_name: string
@@ -275,7 +276,7 @@ export type LedgerRow = {
   user_id: number | null
   user?: { id: number; name: string } | null
   running_balance?: Decimal
-  product?: NamedRef | null
+  product?: ItemRef | null
   batch?: { id: string; batch_number: string; expiry_date: string } | null
   store?: { id: string; code: string } | null
 }
@@ -295,7 +296,7 @@ export type ProductBatch = {
   verification_status?: 'VERIFIED' | 'OVERRIDDEN' | 'MISMATCH' | null
   qc_released_at: string | null
   qty_on_hand?: Decimal | null
-  product?: NamedRef | null
+  product?: ItemRef | null
   supplier?: NamedRef | null
   balances?: { id: string; store_id: string; qty_on_hand: Decimal; qty_reserved: Decimal; wac?: Decimal; store?: NamedRef | null }[]
   movements?: LedgerRow[]
@@ -517,7 +518,8 @@ export type DocLine = {
   tax_rate: Decimal
   tax_amount: Decimal
   line_total: Decimal
-  product?: NamedRef | null
+  product?: ItemRef | null
+  uom?: { id: string; code: string } | null
 }
 
 export type Quotation = {
@@ -578,7 +580,7 @@ export type PickingListLine = {
   qty_picked_base: Decimal
   status: 'PENDING' | 'PICKED' | 'SHORT'
   picked_at: string | null
-  product?: NamedRef | null
+  product?: ItemRef | null
   batch?: { id: string; batch_number: string; expiry_date: string } | null
 }
 
@@ -604,7 +606,7 @@ export type DeliveryNoteLine = {
   product_id: string
   qty_base?: Decimal
   qty_dispatched_base?: Decimal
-  product?: NamedRef | null
+  product?: ItemRef | null
   batch_allocations?: BatchAllocation[]
 }
 
@@ -674,8 +676,13 @@ export type PurchaseOrderLine = {
 export type PurchaseOrder = {
   id: string
   doc_number: string
-  supplier_id: string
+  /** Null while the order is an unposted draft with no supplier chosen yet. */
+  supplier_id: string | null
   status: string
+  /** An unposted draft: its entries are in draft_payload until it is posted. */
+  is_draft?: boolean
+  draft_revision?: number
+  draft_payload?: Record<string, unknown> | null
   expected_date: string | null
   /** Delivery cost of the whole order, shared across its lines by value. */
   transport_cost?: Decimal
@@ -726,6 +733,7 @@ export type GoodsReceiptLine = {
   discount_pct: Decimal | null
   landed_unit_cost: Decimal | null
   batch?: ProductBatch | null
+  purchase_order_line?: { uom?: { id: string; code: string } | null } | null
   product?: { id: string; code: string; name: string; uoms?: { uom_id: string; uom?: { code: string } | null }[] } | null
   uom?: { id: string; code: string } | null
 }
@@ -734,9 +742,12 @@ export type GoodsReceipt = {
   id: string
   doc_number: string
   purchase_order_id: string | null
-  supplier_id: string
-  store_id: string
+  /** Null while the receipt is a draft that has not chosen its supplier or store yet. */
+  supplier_id: string | null
+  store_id: string | null
   status: string
+  draft_revision?: number
+  draft_payload?: Record<string, unknown> | null
   delivery_note_number?: string | null
   verification_status?: 'VERIFIED' | 'OVERRIDDEN' | 'MISMATCH' | null
   is_emergency: boolean
@@ -759,7 +770,7 @@ export type SupplierInvoiceLine = {
   qty: Decimal
   unit_price: Decimal
   line_total: Decimal
-  product?: NamedRef | null
+  product?: ItemRef | null
   purchase_order_line?: {
     id: string; purchase_order_id: string; qty_ordered: Decimal; unit_price: Decimal
     purchase_order?: { id: string; doc_number: string } | null
@@ -794,7 +805,7 @@ export type StockAdjustmentLine = {
   qty_base: Decimal
   unit_cost?: Decimal
   line_value?: Decimal
-  product?: NamedRef | null
+  product?: ItemRef | null
   batch?: BatchRef | null
 }
 
@@ -898,7 +909,7 @@ export type StockTransferLine = {
   batch_id: string
   qty_dispatched: Decimal
   qty_received: Decimal | null
-  product?: NamedRef | null
+  product?: ItemRef | null
   batch?: BatchRef | null
 }
 
@@ -928,7 +939,7 @@ export type StockCountLine = {
   variance_qty: Decimal | null
   variance_value?: Decimal | null
   reason_code: string | null
-  product?: NamedRef | null
+  product?: ItemRef | null
   batch?: BatchRef | null
 }
 
@@ -1071,7 +1082,7 @@ export type WasteDisposal = {
   created_at?: string
   lines_count?: number
   store?: NamedRef | null
-  lines?: { id: string; product_id: string; batch_id: string; qty_base: Decimal; unit_cost: Decimal; line_value: Decimal; product?: NamedRef | null; batch?: BatchRef | null }[]
+  lines?: { id: string; product_id: string; batch_id: string; qty_base: Decimal; unit_cost: Decimal; line_value: Decimal; product?: ItemRef | null; batch?: BatchRef | null }[]
 }
 
 export type Recall = {
@@ -1104,7 +1115,7 @@ export type RecallBatch = {
   on_hand_now: Decimal
   outstanding_qty: Decimal
   batch?: BatchRef | null
-  product?: NamedRef | null
+  product?: ItemRef | null
 }
 
 export type RecallCustomer = {

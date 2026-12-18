@@ -286,16 +286,16 @@ export function SalesOrderDrawer({ id, onClose }: { id: string | null; onClose: 
                     <td className="tabular font-medium text-slate-500">{line.line_number}</td>
                     <td className="font-semibold text-slate-900">{line.product?.name ?? line.product_id}</td>
                     <td className="text-right">
-                      <QtyCell value={line.qty} />
+                      <QtyCell unit={line.uom?.code} value={line.qty} />
                     </td>
                     <td className="text-right">
-                      <QtyCell value={line.qty_reserved_base} />
+                      <QtyCell unit={line.product?.base_uom?.code} value={line.qty_reserved_base} />
                     </td>
                     <td className="text-right">
-                      <QtyCell value={line.qty_picked_base} />
+                      <QtyCell unit={line.product?.base_uom?.code} value={line.qty_picked_base} />
                     </td>
                     <td className="text-right">
-                      <QtyCell value={line.qty_dispatched_base} />
+                      <QtyCell unit={line.product?.base_uom?.code} value={line.qty_dispatched_base} />
                     </td>
                     <td className="text-right">
                       <MoneyCell value={line.unit_price} />

@@ -31,7 +31,7 @@ class StockTransferController extends ApiController
     {
         $this->requirePermission($request, 'stock.view');
 
-        return response()->json($this->find($request, $transfer)->load(['fromStore:id,code,name', 'toStore:id,code,name', 'lines.batch:id,batch_number,expiry_date,status', 'lines.product:id,code,name']));
+        return response()->json($this->find($request, $transfer)->load(['fromStore:id,code,name', 'toStore:id,code,name', 'lines.batch:id,batch_number,expiry_date,status', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code']));
     }
 
     public function store(Request $request, StockTransferService $transfers): JsonResponse

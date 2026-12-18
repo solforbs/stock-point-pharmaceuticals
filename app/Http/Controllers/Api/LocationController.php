@@ -88,15 +88,16 @@ class LocationController extends ApiController
         $rows = DB::table('stock_ledgers as l')
             ->join('products as p', 'p.id', '=', 'l.product_id')
             ->join('product_batches as b', 'b.id', '=', 'l.batch_id')
+            ->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->where('l.location_id', $location->id)
-            ->groupBy('l.product_id', 'l.batch_id', 'p.code', 'p.name', 'b.batch_number', 'b.expiry_date', 'b.status')
+            ->groupBy('l.product_id', 'l.batch_id', 'p.code', 'p.name', 'um.code', 'b.batch_number', 'b.expiry_date', 'b.status')
             ->havingRaw('SUM(l.qty_base) <> 0')
             ->orderBy('p.name')->orderBy('b.expiry_date')
-            ->selectRaw('l.product_id, l.batch_id, p.code as product_code, p.name as product_name, b.batch_number, b.expiry_date, b.status as batch_status, SUM(l.qty_base) as qty_base')
+            ->selectRaw('l.product_id, l.batch_id, p.code as product_code, p.name as product_name, um.code as unit, b.batch_number, b.expiry_date, b.status as batch_status, SUM(l.qty_base) as qty_base')
             ->get()
             ->map(fn ($r) => [
                 'product_id' => $r->product_id, 'batch_id' => $r->batch_id,
-                'product_code' => $r->product_code, 'product_name' => $r->product_name,
+                'product_code' => $r->product_code, 'product_name' => $r->product_name, 'unit' => $r->unit,
                 'batch_number' => $r->batch_number, 'expiry_date' => $r->expiry_date, 'batch_status' => $r->batch_status,
                 'qty_base' => bcadd((string) $r->qty_base, '0', 4),
             ]);

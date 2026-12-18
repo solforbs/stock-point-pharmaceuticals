@@ -272,7 +272,7 @@ function CountDrawer({ id, onClose }: { id: string | null; onClose: () => void }
                       {l.batch?.batch_number ?? l.batch_id.slice(0, 8)}
                       {l.batch && <div className="text-xs text-slate-500 tabular">exp {formatDate(l.batch.expiry_date)}</div>}
                     </td>
-                    {c.status !== 'COUNTING' && <td className="text-right"><QtyCell value={l.system_qty} /></td>}
+                    {c.status !== 'COUNTING' && <td className="text-right"><QtyCell unit={l.product?.base_uom?.code} value={l.system_qty} /></td>}
                     <td className="text-right">
                       {canEdit ? (
                         <input
@@ -281,7 +281,7 @@ function CountDrawer({ id, onClose }: { id: string | null; onClose: () => void }
                           className="ui-input h-7 w-24 tabular text-right text-sm"
                         />
                       ) : (
-                        <QtyCell value={l.counted_qty} />
+                        <QtyCell unit={l.product?.base_uom?.code} value={l.counted_qty} />
                       )}
                     </td>
                     {c.status !== 'COUNTING' && (

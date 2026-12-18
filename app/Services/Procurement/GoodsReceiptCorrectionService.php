@@ -9,6 +9,7 @@ use App\Models\GoodsReceiptLine;
 use App\Models\JournalEntry;
 use App\Models\JournalEntryLine;
 use App\Models\ProductBatch;
+use App\Models\PurchaseOrderLine;
 use App\Models\StockBalance;
 use App\Models\SupplierInvoiceLine;
 use App\Services\Finance\DocumentJournals;
@@ -276,9 +277,8 @@ class GoodsReceiptCorrectionService
         $invoiced = (string) SupplierInvoiceLine::where('purchase_order_line_id', $line->purchase_order_line_id)
             ->whereHas('invoice', fn ($q) => $q->where('match_status', 'MATCHED'))
             ->sum('qty');
-        $accepted = (string) GoodsReceiptLine::where('purchase_order_line_id', $line->purchase_order_line_id)
-            ->whereKeyNot($line->id)->sum('qty_accepted');
-        $accepted = bcadd($accepted, (string) $line->qty_accepted, 4);
+        $others = GoodsReceiptLine::where('purchase_order_line_id', $line->purchase_order_line_id)->whereKeyNot($line->id)->get();
+        $accepted = PurchaseOrderLine::findOrFail($line->purchase_order_line_id)->qtyAccepted($others->push($line));
 
         if (bccomp($accepted, $invoiced, 4) < 0) {
             throw new GoodsReceiptCorrectionBlockedException("A matched supplier invoice already bills {$this->trim($invoiced)} on this order line; the receipt cannot be reduced below that. Correct or unmatch the supplier invoice first.");

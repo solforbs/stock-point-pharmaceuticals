@@ -116,7 +116,7 @@ export function SaleDrawer({ id, onClose }: SaleDrawerProps) {
                     )}
                   </td>
                   <td className="text-right">
-                    <QtyCell value={line.qty} />
+                    <QtyCell unit={line.uom?.code} value={line.qty} />
                   </td>
                   <td className="text-right">
                     <MoneyCell value={line.unit_price} />

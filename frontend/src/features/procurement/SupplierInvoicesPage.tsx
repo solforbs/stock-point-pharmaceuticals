@@ -113,7 +113,7 @@ function InvoiceFormDrawer({ open, editing, onClose, onSaved }: { open: boolean;
   useEffect(() => {
     const detail = po.data
     if (!detail) return
-    if (!supplierId) setSupplierId(detail.supplier_id)
+    if (!supplierId) setSupplierId(detail.supplier_id ?? '')
     const billed = new Map((editing && detail.id === firstPoId ? editing.lines ?? [] : []).map((l) => [l.purchase_order_line_id, l]))
     setLines((detail.lines ?? [])
       .filter((l) => billed.size === 0 || billed.has(l.id))
@@ -284,9 +284,9 @@ function InvoiceDrawer({ id, onClose }: { id: string | null; onClose: () => void
                 return (
                   <tr key={l.id}>
                     <td>{l.product?.name ?? l.product_id.slice(0, 8)}</td>
-                    <td className="text-right"><QtyCell value={l.purchase_order_line?.qty_ordered ?? null} /></td>
+                    <td className="text-right"><QtyCell unit={l.purchase_order_line?.uom?.code} value={l.purchase_order_line?.qty_ordered ?? null} /></td>
                     <td className="text-right"><MoneyCell value={l.purchase_order_line?.unit_price ?? null} muted /></td>
-                    <td className="text-right"><QtyCell value={l.qty} /></td>
+                    <td className="text-right"><QtyCell unit={l.purchase_order_line?.uom?.code} value={l.qty} /></td>
                     <td className="text-right"><MoneyCell value={l.unit_price} /></td>
                     <td className="text-xs tabular">{l.batch_number ? <>{l.batch_number} · {formatDate(l.expiry_date)} {l.verification_status && <StatusBadge status={l.verification_status} />}</> : '—'}</td>
                     <td className="text-right"><MoneyCell value={variance} className={variance && Number(variance) !== 0 ? 'font-bold' : ''} /></td>

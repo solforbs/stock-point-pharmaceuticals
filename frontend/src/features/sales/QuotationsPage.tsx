@@ -307,7 +307,7 @@ function QuotationDrawer({ id, onClose, onAccepted }: { id: string | null; onClo
                   <tr key={line.id}>
                     <td className="tabular font-medium text-slate-500">{line.line_number}</td>
                     <td className="font-semibold text-slate-900">{line.product?.name ?? line.product_id}</td>
-                    <td className="text-right"><QtyCell value={line.qty} /></td>
+                    <td className="text-right"><QtyCell unit={line.uom?.code} value={line.qty} /></td>
                     <td className="text-right"><MoneyCell value={line.unit_price} /></td>
                     <td className="text-right"><MoneyCell value={line.discount_amount} /></td>
                     <td className="text-right"><MoneyCell value={line.tax_amount} /></td>

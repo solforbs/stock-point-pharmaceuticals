@@ -32,6 +32,7 @@ use App\Services\Procurement\SupplierPaymentService;
 use App\Services\Procurement\ThreeWayMatchService;
 use App\Services\Procurement\TradeTerms;
 use App\Services\Tenancy\TenantRules;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -41,6 +42,7 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 
 class ProcurementController extends ApiController
 {
@@ -141,29 +143,7 @@ class ProcurementController extends ApiController
     {
         $this->requirePermission($request, 'po.create');
 
-        $data = $request->validate([
-            'supplier_id' => ['required', 'uuid', TenantRules::exists('suppliers')],
-            'expected_date' => ['nullable', 'date'],
-            'transport_cost' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
-            'lines' => ['required', 'array', 'min:1'],
-            'lines.*.product_id' => ['required', 'uuid', TenantRules::exists('products')],
-            'lines.*.uom_id' => ['required', 'uuid', function (string $attribute, mixed $value, \Closure $fail) {
-                preg_match('/lines\.(\d+)\.uom_id$/', $attribute, $matches);
-                if (! isset($matches[1])) {
-                    return;
-                }
-
-                $productId = request()->input('lines.'.$matches[1].'.product_id');
-                if (! $productId || ! Product::whereKey($productId)->whereHas('uoms', fn ($query) => $query->where('uom_id', $value))->exists()) {
-                    $fail('The selected UOM is not available for this product.');
-                }
-            }, TenantRules::exists('units_of_measure')],
-            'lines.*.qty_ordered' => ['required', 'numeric', 'gt:0'],
-            'lines.*.unit_price' => ['nullable', 'required_without:lines.*.trade_price', 'numeric', 'min:0'],
-            'lines.*.trade_price' => ['nullable', 'numeric', 'min:0'],
-            'lines.*.discount_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
-            'lines.*.tax_code_id' => ['nullable', 'uuid', TenantRules::exists('tax_codes')],
-        ]);
+        $data = $request->validate($this->purchaseOrderRules());
         $data['lines'] = array_map(fn (array $line) => TradeTerms::applyTo($line, 'unit_price'), $data['lines']);
 
         $supplier = Supplier::findOrFail($data['supplier_id']);
@@ -211,6 +191,9 @@ class ProcurementController extends ApiController
         $this->requirePermission($request, 'po.create');
 
         $order = $this->findPo($request, $po);
+        if ($order->is_draft) {
+            return $this->error('INVALID_STATE', "Purchase order {$order->doc_number} is an unposted draft; change it through the draft form.", 409);
+        }
         if (! in_array($order->status, ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'PARTIALLY_RECEIVED', 'RECEIVED'], true)) {
             return $this->error('INVALID_STATE', "Purchase order {$order->doc_number} is {$order->status}; it can no longer be edited.", 409);
         }
@@ -347,6 +330,203 @@ class ProcurementController extends ApiController
     }
 
     /**
+     * The rules a purchase order passes to be posted. A draft is held to these
+     * only when it is posted; while it is being written, purchaseOrderDraftRules() applies.
+     *
+     * @return array<string, mixed>
+     */
+    private function purchaseOrderRules(): array
+    {
+        return [
+            'supplier_id' => ['required', 'uuid', TenantRules::exists('suppliers')],
+            'expected_date' => ['nullable', 'date'],
+            'transport_cost' => ['nullable', 'numeric', 'min:0', 'max:100000000'],
+            'lines' => ['required', 'array', 'min:1'],
+            'lines.*.product_id' => ['required', 'uuid', TenantRules::exists('products')],
+            'lines.*.uom_id' => ['required', 'uuid', function (string $attribute, mixed $value, \Closure $fail) {
+                preg_match('/lines\.(\d+)\.uom_id$/', $attribute, $matches);
+                if (! isset($matches[1])) {
+                    return;
+                }
+
+                $productId = request()->input('lines.'.$matches[1].'.product_id');
+                if (! $productId || ! Product::whereKey($productId)->whereHas('uoms', fn ($query) => $query->where('uom_id', $value))->exists()) {
+                    $fail('The selected UOM is not available for this product.');
+                }
+            }, TenantRules::exists('units_of_measure')],
+            'lines.*.qty_ordered' => ['required', 'numeric', 'gt:0'],
+            'lines.*.unit_price' => ['nullable', 'required_without:lines.*.trade_price', 'numeric', 'min:0'],
+            'lines.*.trade_price' => ['nullable', 'numeric', 'min:0'],
+            'lines.*.discount_pct' => ['nullable', 'numeric', 'min:0', 'max:100'],
+            'lines.*.tax_code_id' => ['nullable', 'uuid', TenantRules::exists('tax_codes')],
+        ];
+    }
+
+    /**
+     * The rules an autosaved purchase order draft passes. They take whatever has
+     * been typed so far, partial numbers included; posting applies purchaseOrderRules().
+     *
+     * @return array<string, mixed>
+     */
+    private function purchaseOrderDraftRules(): array
+    {
+        return [
+            'supplier_id' => ['nullable', 'uuid', TenantRules::exists('suppliers')],
+            'expected_date' => ['nullable', 'date'],
+            'transport_cost' => ['nullable', 'string', 'max:20'],
+            'lines' => ['present', 'array', 'max:500'],
+            'lines.*.key' => ['nullable', 'string', 'max:100'],
+            'lines.*.product' => ['nullable', 'array'],
+            'lines.*.product_id' => ['nullable', 'uuid', TenantRules::exists('products')],
+            'lines.*.uom_id' => ['nullable', 'uuid', TenantRules::exists('units_of_measure')],
+            'lines.*.qty_ordered' => ['nullable', 'string', 'max:20'],
+            'lines.*.unit_price' => ['nullable', 'string', 'max:20'],
+            'lines.*.trade_price' => ['nullable', 'string', 'max:20'],
+            'lines.*.discount_pct' => ['nullable', 'string', 'max:20'],
+            'lines.*.tax_code_id' => ['nullable', 'uuid', TenantRules::exists('tax_codes')],
+        ];
+    }
+
+    /**
+     * The entries a purchase order draft keeps between saves.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function purchaseOrderDraftPayload(array $data): array
+    {
+        return [
+            'supplier_id' => $data['supplier_id'] ?? null,
+            'expected_date' => $data['expected_date'] ?? null,
+            'transport_cost' => $data['transport_cost'] ?? null,
+            'lines' => array_values(array_map(fn (array $line) => [
+                'key' => $line['key'] ?? null,
+                'product' => $line['product'] ?? null,
+                'product_id' => $line['product_id'] ?? null,
+                'uom_id' => $line['uom_id'] ?? null,
+                'qty_ordered' => $line['qty_ordered'] ?? null,
+                'unit_price' => $line['unit_price'] ?? null,
+                'trade_price' => $line['trade_price'] ?? null,
+                'discount_pct' => $line['discount_pct'] ?? null,
+                'tax_code_id' => $line['tax_code_id'] ?? null,
+            ], $data['lines'] ?? [])),
+        ];
+    }
+
+    /** POST /api/purchase-orders/drafts — opens a new purchase order as a draft. It takes its document number now and is autosaved until posted. */
+    public function createPurchaseOrderDraft(Request $request): JsonResponse
+    {
+        $this->requirePermission($request, 'po.create');
+
+        $data = $request->validate([
+            'supplier_id' => ['nullable', 'uuid', TenantRules::exists('suppliers')],
+        ]);
+
+        $branchId = $this->branchId($request);
+        $po = PurchaseOrder::create([
+            'doc_number' => NumberSequence::next($this->organisationId($request), 'PO', $branchId, 'PO'),
+            'supplier_id' => $data['supplier_id'] ?? null,
+            'branch_id' => $branchId,
+            'status' => 'DRAFT',
+            'is_draft' => true,
+            'created_by' => $request->user()->id,
+            'draft_payload' => $this->purchaseOrderDraftPayload($data),
+            'draft_revision' => 0,
+        ]);
+        AuditLog::record('PO_DRAFT_CREATED', 'purchase_order', $po->id, ['reference' => $po->doc_number]);
+
+        return response()->json($po->load('lines'), 201);
+    }
+
+    /**
+     * PUT /api/purchase-orders/{po}/draft — autosave. base_revision is the revision
+     * the client last saw; a save against an older one is refused (DRAFT_CONFLICT),
+     * so changes made in another window are never overwritten silently.
+     */
+    public function savePurchaseOrderDraft(Request $request, string $po): JsonResponse
+    {
+        $this->requirePermission($request, 'po.create');
+        $order = $this->findPo($request, $po);
+        if (! $order->is_draft) {
+            return $this->notADraft($order->doc_number);
+        }
+
+        $data = $request->validate(['base_revision' => ['required', 'integer', 'min:0']] + $this->purchaseOrderDraftRules());
+
+        $conflict = $this->writeDraftRevision($order, (int) $data['base_revision'], [
+            'supplier_id' => $data['supplier_id'] ?? null,
+            'expected_date' => $data['expected_date'] ?? null,
+            'draft_payload' => $this->purchaseOrderDraftPayload($data),
+        ]);
+
+        return $conflict ?? response()->json($order->refresh()->load('lines'));
+    }
+
+    /**
+     * POST /api/purchase-orders/{po}/post — posts a draft. Its entries are checked in
+     * full and written as the order's lines; from here it is approved and sent like any other order.
+     */
+    public function postPurchaseOrder(Request $request, string $po): JsonResponse
+    {
+        $this->requirePermission($request, 'po.create');
+        $order = $this->findPo($request, $po);
+        if (! $order->is_draft) {
+            return $this->notADraft($order->doc_number);
+        }
+
+        $data = $request->validate(['base_revision' => ['required', 'integer', 'min:0']] + $this->purchaseOrderRules());
+        $data['lines'] = array_map(fn (array $line) => TradeTerms::applyTo($line, 'unit_price'), $data['lines']);
+
+        $supplier = Supplier::findOrFail($data['supplier_id']);
+        if ($supplier->status !== 'ACTIVE' || ! $supplier->is_active) {
+            return $this->error('SUPPLIER_BLOCKED', "Supplier {$supplier->name} is {$supplier->status}; no purchase order may be raised.", 422);
+        }
+        if ($supplier->licence_expiry && $supplier->licence_expiry->isPast()) {
+            return $this->error('SUPPLIER_LICENCE_EXPIRED', "Supplier {$supplier->name}'s licence expired on {$supplier->licence_expiry->toDateString()}.", 422, ['expiry_date' => $supplier->licence_expiry->toDateString()]);
+        }
+
+        return DB::transaction(function () use ($order, $data) {
+            $draft = PurchaseOrder::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            if (! $draft->is_draft) {
+                return $this->notADraft($draft->doc_number);
+            }
+            if ((int) $draft->draft_revision !== (int) $data['base_revision']) {
+                return $this->draftConflict($draft);
+            }
+
+            $draft->update([
+                'supplier_id' => $data['supplier_id'],
+                'expected_date' => $data['expected_date'] ?? null,
+                'transport_cost' => (string) ($data['transport_cost'] ?? '0'),
+                'is_draft' => false,
+                'draft_payload' => null,
+                'draft_revision' => $draft->draft_revision + 1,
+            ]);
+            foreach ($data['lines'] as $line) {
+                PurchaseOrderLine::create(['purchase_order_id' => $draft->id] + collect($line)->only(['product_id', 'uom_id', 'qty_ordered', 'unit_price', 'trade_price', 'discount_pct', 'tax_code_id'])->all());
+            }
+            AuditLog::record('PO_CREATED', 'purchase_order', $draft->id, ['reference' => $draft->doc_number]);
+
+            return response()->json($draft->load('lines'), 201);
+        });
+    }
+
+    /** DELETE /api/purchase-orders/{po}/draft — discards a draft. Nothing has been posted from it, so it is removed outright. */
+    public function discardPurchaseOrderDraft(Request $request, string $po): Response
+    {
+        $this->requirePermission($request, 'po.create');
+        $order = $this->findPo($request, $po);
+        if (! $order->is_draft) {
+            return $this->notADraft($order->doc_number);
+        }
+
+        AuditLog::record('PO_DRAFT_DISCARDED', 'purchase_order', $order->id, ['reference' => $order->doc_number]);
+        $order->delete();
+
+        return response()->noContent();
+    }
+
+    /**
      * POST /api/purchase-orders/import — draft purchase orders from a
      * spreadsheet, one PO per supplier_code in the file. All-or-nothing;
      * errors come back per row like the product import.
@@ -384,6 +564,9 @@ class ProcurementController extends ApiController
     {
         $this->requirePermission($request, 'po.approve');
         $po = $this->findPo($request, $po);
+        if ($po->is_draft) {
+            return $this->error('INVALID_STATE', "Purchase order {$po->doc_number} is an unposted draft; post it before approving.", 409);
+        }
         if (! in_array($po->status, ['DRAFT', 'PENDING_APPROVAL'], true)) {
             return $this->error('INVALID_STATE', "Purchase order {$po->doc_number} is {$po->status}.", 409);
         }
@@ -473,12 +656,23 @@ class ProcurementController extends ApiController
         );
     }
 
-    /** POST /api/goods-receipts — lines mandatory; batch + expiry mandatory (Part 9.2). */
-    public function storeGoodsReceipt(Request $request, GoodsReceiptService $receipts, PriceListWriter $prices, ReceiptVerificationService $verifier): JsonResponse
-    {
-        $this->requirePermission($request, 'grn.create');
+    /** The goods receipt fields a draft line keeps between saves. */
+    private const GOODS_RECEIPT_LINE_FIELDS = [
+        'purchase_order_line_id', 'product_id', 'uom_id', 'qty_delivered', 'qty_accepted', 'qty_rejected',
+        'rejection_reason', 'batch_number', 'brand_name', 'expiry_date', 'manufacture_date', 'unit_cost',
+        'trade_price', 'discount_pct', 'vat', 'temperature_on_arrival', 'coa_received', 'selling_prices',
+        'product_label', 'uom_options', 'is_extra_batch', 'key',
+    ];
 
-        $data = $request->validate([
+    /**
+     * The rules a goods receipt passes to be posted (Part 9.2, PPB traceability).
+     * A draft is held to these only when it is posted.
+     *
+     * @return array<string, mixed>
+     */
+    private function goodsReceiptRules(): array
+    {
+        return [
             'purchase_order_id' => ['nullable', 'uuid', TenantRules::exists('purchase_orders')],
             'supplier_id' => ['required', 'uuid', TenantRules::exists('suppliers')],
             'store_id' => ['required', 'uuid', TenantRules::exists('stores')],
@@ -511,7 +705,209 @@ class ProcurementController extends ApiController
             'lines.*.selling_prices' => ['nullable', 'array'],
             'lines.*.selling_prices.*.price_list_id' => ['required', 'uuid', 'distinct', TenantRules::exists('price_lists')],
             'lines.*.selling_prices.*.unit_price' => ['required', 'numeric', 'min:0'],
+        ];
+    }
+
+    /**
+     * The rules an autosaved goods receipt draft passes. They take whatever has
+     * been entered so far; posting applies goodsReceiptRules().
+     *
+     * @return array<string, mixed>
+     */
+    private function goodsReceiptDraftRules(): array
+    {
+        return [
+            'purchase_order_id' => ['nullable', 'uuid', TenantRules::exists('purchase_orders')],
+            'supplier_id' => ['nullable', 'uuid', TenantRules::exists('suppliers')],
+            'store_id' => ['nullable', 'uuid', TenantRules::exists('stores')],
+            'is_emergency' => ['nullable', 'boolean'],
+            'delivery_note_number' => ['nullable', 'string', 'max:100'],
+            'received_on' => ['nullable', 'date_format:Y-m-d'],
+            'lines' => ['present', 'array', 'max:500'],
+            'lines.*.purchase_order_line_id' => ['nullable', 'uuid'],
+            'lines.*.product_id' => ['nullable', 'uuid', TenantRules::exists('products')],
+            'lines.*.uom_id' => ['nullable', 'uuid', TenantRules::exists('units_of_measure')],
+            'lines.*.qty_delivered' => ['nullable', 'string', 'max:20'],
+            'lines.*.qty_accepted' => ['nullable', 'string', 'max:20'],
+            'lines.*.qty_rejected' => ['nullable', 'string', 'max:20'],
+            'lines.*.rejection_reason' => ['nullable', 'string', 'max:255'],
+            'lines.*.batch_number' => ['nullable', 'string', 'max:100'],
+            'lines.*.brand_name' => ['nullable', 'string', 'max:150'],
+            'lines.*.expiry_date' => ['nullable', 'date'],
+            'lines.*.manufacture_date' => ['nullable', 'date'],
+            'lines.*.unit_cost' => ['nullable', 'string', 'max:20'],
+            'lines.*.trade_price' => ['nullable', 'string', 'max:20'],
+            'lines.*.discount_pct' => ['nullable', 'string', 'max:20'],
+            'lines.*.vat' => ['nullable', 'string', 'max:10'],
+            'lines.*.temperature_on_arrival' => ['nullable', 'string', 'max:10'],
+            'lines.*.coa_received' => ['nullable', 'boolean'],
+            'lines.*.selling_prices' => ['nullable', 'array'],
+            'lines.*.product_label' => ['nullable', 'string', 'max:255'],
+            'lines.*.uom_options' => ['nullable', 'array', 'max:20'],
+            'lines.*.is_extra_batch' => ['nullable', 'boolean'],
+            'lines.*.key' => ['nullable', 'string', 'max:100'],
+        ];
+    }
+
+    /**
+     * The entries a goods receipt draft keeps between saves.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function goodsReceiptDraftPayload(array $data): array
+    {
+        return [
+            'purchase_order_id' => $data['purchase_order_id'] ?? null,
+            'supplier_id' => $data['supplier_id'] ?? null,
+            'store_id' => $data['store_id'] ?? null,
+            'is_emergency' => (bool) ($data['is_emergency'] ?? false),
+            'delivery_note_number' => $data['delivery_note_number'] ?? null,
+            'received_on' => $data['received_on'] ?? null,
+            'lines' => array_values(array_map(
+                fn (array $line) => collect(self::GOODS_RECEIPT_LINE_FIELDS)->mapWithKeys(fn (string $field) => [$field => $line[$field] ?? null])->all(),
+                $data['lines'] ?? [],
+            )),
+        ];
+    }
+
+    /** POST /api/goods-receipts/drafts — opens a new goods receipt as a draft. It takes its document number now and is autosaved until posted. */
+    public function createGoodsReceiptDraft(Request $request, GoodsReceiptService $receipts): JsonResponse
+    {
+        $this->requirePermission($request, 'grn.create');
+
+        $data = $request->validate([
+            'purchase_order_id' => ['nullable', 'uuid', TenantRules::exists('purchase_orders')],
         ]);
+
+        $branchId = $this->branchId($request);
+        $receipt = GoodsReceipt::create([
+            'doc_number' => $receipts->newDocNumber($branchId),
+            'purchase_order_id' => $data['purchase_order_id'] ?? null,
+            'branch_id' => $branchId,
+            'status' => 'DRAFT',
+            'is_emergency' => false,
+            'received_by' => $request->user()->id,
+            'draft_payload' => $this->goodsReceiptDraftPayload($data),
+            'draft_revision' => 0,
+        ]);
+        AuditLog::record('GRN_DRAFT_CREATED', 'goods_receipt', $receipt->id, ['reference' => $receipt->doc_number]);
+
+        return response()->json($receipt->load('lines'), 201);
+    }
+
+    /**
+     * PUT /api/goods-receipts/{receipt}/draft — autosave. base_revision works as it
+     * does for purchase orders: a save against an older revision is refused (DRAFT_CONFLICT).
+     */
+    public function saveGoodsReceiptDraft(Request $request, string $receipt): JsonResponse
+    {
+        $this->requirePermission($request, 'grn.create');
+        $draft = $this->findGoodsReceipt($request, $receipt);
+        if ($draft->status !== 'DRAFT') {
+            return $this->notADraft($draft->doc_number);
+        }
+
+        $data = $request->validate(['base_revision' => ['required', 'integer', 'min:0']] + $this->goodsReceiptDraftRules());
+
+        $conflict = $this->writeDraftRevision($draft, (int) $data['base_revision'], [
+            'purchase_order_id' => $data['purchase_order_id'] ?? null,
+            'supplier_id' => $data['supplier_id'] ?? null,
+            'store_id' => $data['store_id'] ?? null,
+            'is_emergency' => (bool) ($data['is_emergency'] ?? false),
+            'delivery_note_number' => $data['delivery_note_number'] ?? null,
+            'draft_payload' => $this->goodsReceiptDraftPayload($data),
+        ]);
+
+        return $conflict ?? response()->json($draft->refresh()->load('lines'));
+    }
+
+    /**
+     * POST /api/goods-receipts/{receipt}/post — posts a draft. Its entries are checked
+     * in full and posted (batches created, stock received) under the draft's own document number.
+     */
+    public function postGoodsReceiptDraft(Request $request, string $receipt, GoodsReceiptService $receipts, PriceListWriter $prices, ReceiptVerificationService $verifier): JsonResponse
+    {
+        $this->requirePermission($request, 'grn.create');
+        $draft = $this->findGoodsReceipt($request, $receipt);
+        if ($draft->status !== 'DRAFT') {
+            return $this->notADraft($draft->doc_number);
+        }
+
+        $data = $request->validate(['base_revision' => ['required', 'integer', 'min:0']] + $this->goodsReceiptRules());
+
+        return $this->postGoodsReceipt($request, $draft, $data, (int) $data['base_revision'], $receipts, $prices, $verifier);
+    }
+
+    /** DELETE /api/goods-receipts/{receipt}/draft — discards a draft. Nothing has been posted from it, so it is removed outright. */
+    public function discardGoodsReceiptDraft(Request $request, string $receipt): Response
+    {
+        $this->requirePermission($request, 'grn.create');
+        $draft = $this->findGoodsReceipt($request, $receipt);
+        if ($draft->status !== 'DRAFT') {
+            return $this->notADraft($draft->doc_number);
+        }
+
+        AuditLog::record('GRN_DRAFT_DISCARDED', 'goods_receipt', $draft->id, ['reference' => $draft->doc_number]);
+        $draft->lines()->delete();
+        $draft->delete();
+
+        return response()->noContent();
+    }
+
+    /**
+     * Writes the next revision of a draft when the client saw the current one; returns
+     * the conflict to answer with otherwise, or null once saved.
+     *
+     * @param  array<string, mixed>  $changes
+     */
+    private function writeDraftRevision(Model $draft, int $baseRevision, array $changes): ?JsonResponse
+    {
+        return DB::transaction(function () use ($draft, $baseRevision, $changes) {
+            $current = $draft->newQuery()->whereKey($draft->getKey())->lockForUpdate()->firstOrFail();
+            if ((int) $current->draft_revision !== $baseRevision) {
+                return $this->draftConflict($current);
+            }
+            $current->update($changes + ['draft_revision' => $current->draft_revision + 1]);
+
+            return null;
+        });
+    }
+
+    private function draftConflict(Model $draft): JsonResponse
+    {
+        return $this->error('DRAFT_CONFLICT', 'This draft was changed in another window. Reload it before saving again.', 409, ['current_revision' => (int) $draft->draft_revision]);
+    }
+
+    private function notADraft(string $docNumber): JsonResponse
+    {
+        return $this->error('NOT_A_DRAFT', "{$docNumber} is already posted; it can no longer be changed as a draft.", 409);
+    }
+
+    private function findGoodsReceipt(Request $request, string $id): GoodsReceipt
+    {
+        return GoodsReceipt::where('branch_id', $this->branchId($request))->findOrFail($id);
+    }
+
+    /** POST /api/goods-receipts — lines mandatory; batch + expiry mandatory (Part 9.2). */
+    public function storeGoodsReceipt(Request $request, GoodsReceiptService $receipts, PriceListWriter $prices, ReceiptVerificationService $verifier): JsonResponse
+    {
+        $this->requirePermission($request, 'grn.create');
+
+        $data = $request->validate($this->goodsReceiptRules());
+
+        return $this->postGoodsReceipt($request, null, $data, null, $receipts, $prices, $verifier);
+    }
+
+    /**
+     * The checks a goods receipt must pass to post, then the posting itself: its
+     * lines create batches and stock (Part 9.2). $draft is the draft being posted;
+     * without one, a new receipt is created.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function postGoodsReceipt(Request $request, ?GoodsReceipt $draft, array $data, ?int $baseRevision, GoodsReceiptService $receipts, PriceListWriter $prices, ReceiptVerificationService $verifier): JsonResponse
+    {
         $data['lines'] = array_map(fn (array $line) => TradeTerms::applyTo($line, 'unit_cost'), $data['lines']);
 
         if (empty($data['purchase_order_id']) && ! ($data['is_emergency'] ?? false)) {
@@ -572,23 +968,33 @@ class ProcurementController extends ApiController
         }
 
         $branchId = $this->branchId($request);
-        $receipt = DB::transaction(function () use ($data, $branchId, $request, $receipts, $prices, $checks, $overriding, $overrideReason) {
-            $receipt = GoodsReceipt::create([
-                'doc_number' => $receipts->newDocNumber($branchId),
+        $receipt = DB::transaction(function () use ($data, $branchId, $request, $receipts, $prices, $checks, $overriding, $overrideReason, $draft, $baseRevision) {
+            $header = [
                 'delivery_note_number' => isset($data['delivery_note_number']) ? trim($data['delivery_note_number']) : null,
                 'verification_status' => $overriding ? ReceiptVerificationService::OVERRIDDEN : ReceiptVerificationService::VERIFIED,
                 'purchase_order_id' => $data['purchase_order_id'] ?? null,
                 'supplier_id' => $data['supplier_id'],
-                'branch_id' => $branchId,
                 'store_id' => $data['store_id'],
-                'status' => 'DRAFT',
                 'is_emergency' => (bool) ($data['is_emergency'] ?? false),
                 'received_by' => $request->user()->id,
                 // A delivery keyed in after the day it arrived keeps the day it arrived.
                 'received_at' => empty($data['received_on']) || $data['received_on'] === today()->toDateString()
                     ? null
                     : Carbon::parse($data['received_on'])->setTimeFrom(now()),
-            ]);
+            ];
+            if ($draft !== null) {
+                $receipt = GoodsReceipt::whereKey($draft->id)->lockForUpdate()->firstOrFail();
+                if ($receipt->status !== 'DRAFT') {
+                    return $this->notADraft($receipt->doc_number);
+                }
+                if ((int) $receipt->draft_revision !== $baseRevision) {
+                    return $this->draftConflict($receipt);
+                }
+                $receipt->update($header + ['draft_payload' => null, 'draft_revision' => $receipt->draft_revision + 1]);
+                $receipt->lines()->delete();
+            } else {
+                $receipt = GoodsReceipt::create(['doc_number' => $receipts->newDocNumber($branchId), 'branch_id' => $branchId] + $header + ['status' => 'DRAFT']);
+            }
 
             // The order's transport, shared per unit across its lines, is part of
             // what the received stock really cost.
@@ -642,6 +1048,10 @@ class ProcurementController extends ApiController
 
             return $posted;
         });
+
+        if ($receipt instanceof JsonResponse) {
+            return $receipt;
+        }
 
         AuditLog::record('GRN_POSTED', 'goods_receipt', $receipt->id, ['reference' => $receipt->doc_number]);
         AuditLog::record($overriding ? 'GRN_VERIFICATION_OVERRIDDEN' : 'GRN_VERIFIED', 'goods_receipt', $receipt->id, [
@@ -796,7 +1206,7 @@ class ProcurementController extends ApiController
         $this->requirePermission($request, 'grn.create');
 
         return response()->json(GoodsReceipt::where('branch_id', $this->branchId($request))->with([
-            'lines.batch', 'lines.product:id,code,name', 'lines.product.uoms.uom:id,code', 'lines.uom:id,code', 'purchaseOrder:id,doc_number,status', 'supplier:id,code,name', 'store:id,code,name',
+            'lines.batch', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.product.uoms.uom:id,code', 'lines.uom:id,code', 'lines.purchaseOrderLine:id,uom_id', 'lines.purchaseOrderLine.uom:id,code', 'purchaseOrder:id,doc_number,status', 'supplier:id,code,name', 'store:id,code,name',
         ])->findOrFail($receipt));
     }
 
@@ -836,7 +1246,7 @@ class ProcurementController extends ApiController
             return $this->error('PERIOD_CLOSED', $e->getMessage().' The correction touches a closed period; reopen it or ask Finance to post an adjustment.', 409);
         }
 
-        return response()->json($corrected->load(['lines.batch', 'lines.product:id,code,name', 'lines.product.uoms.uom:id,code', 'lines.uom:id,code']));
+        return response()->json($corrected->load(['lines.batch', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.product.uoms.uom:id,code', 'lines.uom:id,code']));
     }
 
     /** POST /api/supplier-invoices — the invoice as the supplier sent it; matching is a separate step. */

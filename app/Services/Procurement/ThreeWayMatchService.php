@@ -76,7 +76,7 @@ class ThreeWayMatchService
      * @return list<array{
      *     line_id: string, product: array{id: string, code: string|null, name: string|null},
      *     po_number: string|null, grn_numbers: list<string>,
-     *     qty_ordered: string|null, qty_accepted: string|null, qty_invoiced: string,
+     *     unit: string|null, qty_ordered: string|null, qty_accepted: string|null, qty_invoiced: string,
      *     po_unit_price: string|null, invoice_unit_price: string,
      *     price_variance_per_unit: string|null, price_variance_pct: string|null, line_variance: string|null,
      *     checks: array{po_linked: bool, supplier: bool|null, quantity: bool|null, price: bool|null, batch_expiry: bool|null},
@@ -85,7 +85,7 @@ class ThreeWayMatchService
      */
     public function compare(SupplierInvoice $invoice): array
     {
-        $invoice->loadMissing(['lines.product:id,code,name', 'lines.purchaseOrderLine.purchaseOrder:id,doc_number,supplier_id', 'lines.purchaseOrderLine.goodsReceiptLines.goodsReceipt:id,doc_number']);
+        $invoice->loadMissing(['lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.purchaseOrderLine.purchaseOrder:id,doc_number,supplier_id', 'lines.purchaseOrderLine.goodsReceiptLines.goodsReceipt:id,doc_number', 'lines.purchaseOrderLine.uom:id,code']);
 
         $rows = [];
         foreach ($invoice->lines as $line) {
@@ -93,6 +93,8 @@ class ThreeWayMatchService
             $row = [
                 'line_id' => (string) $line->id,
                 'product' => ['id' => (string) $line->product_id, 'code' => $line->product?->code, 'name' => $line->product?->name],
+                // Every quantity on the row is in the unit that was ordered.
+                'unit' => $poLine?->uom?->code,
                 'po_number' => null,
                 'grn_numbers' => [],
                 'qty_ordered' => null,
@@ -124,7 +126,7 @@ class ThreeWayMatchService
                 $row['failures'][] = "Line {$line->id}: invoice supplier does not match the PO's supplier.";
             }
 
-            $acceptedQty = $poLine->goodsReceiptLines->reduce(fn (string $total, $grnLine) => bcadd($total, (string) $grnLine->qty_accepted, 4), '0.0000');
+            $acceptedQty = $poLine->qtyAccepted($poLine->goodsReceiptLines);
             $row['qty_accepted'] = $acceptedQty;
             $row['checks']['quantity'] = bccomp((string) $line->qty, $acceptedQty, 4) <= 0;
             if (! $row['checks']['quantity']) {

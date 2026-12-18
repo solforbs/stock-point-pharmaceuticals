@@ -43,6 +43,7 @@ type LocationStockRow = {
   expiry_date: string | null
   batch_status: string
   qty_base: string
+  unit?: string | null
 }
 
 function slotPath(l: Pick<WarehouseLocation, 'aisle' | 'rack' | 'bin'>): string {
@@ -164,7 +165,7 @@ function LocationDetail({ location, canManage, onEdit }: { location: WarehouseLo
     { key: 'batch', header: 'Batch', render: (r) => <span className="tabular">{r.batch_number}</span>, sortValue: (r) => r.batch_number },
     { key: 'expiry', header: 'Expiry', render: (r) => <ExpiryBadge date={r.expiry_date} />, sortValue: (r) => r.expiry_date ?? '' },
     { key: 'status', header: 'Batch status', render: (r) => <StatusBadge status={r.batch_status} /> },
-    { key: 'qty', header: 'Qty (base)', align: 'right', render: (r) => <QtyCell value={r.qty_base} />, sortValue: (r) => Number(r.qty_base) },
+    { key: 'qty', header: 'Qty (base)', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.qty_base} />, sortValue: (r) => Number(r.qty_base) },
   ]
 
   return (

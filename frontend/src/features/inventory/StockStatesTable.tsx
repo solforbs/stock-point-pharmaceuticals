@@ -46,8 +46,8 @@ export function StockStatesTable({
       ),
       sortValue: (r) => r.store_code,
     },
-    { key: 'on_hand', header: 'On hand', align: 'right', render: (r) => <QtyCell value={r.on_hand} />, sortValue: (r) => Number(r.on_hand) },
-    { key: 'reserved', header: 'Reserved', align: 'right', render: (r) => <QtyCell value={r.reserved} />, sortValue: (r) => Number(r.reserved) },
+    { key: 'on_hand', header: 'On hand', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.on_hand} />, sortValue: (r) => Number(r.on_hand) },
+    { key: 'reserved', header: 'Reserved', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.reserved} />, sortValue: (r) => Number(r.reserved) },
     {
       key: 'free',
       header: 'Free to sell',
@@ -56,19 +56,19 @@ export function StockStatesTable({
         const low = dIsPos(r.reorder_point) && dCmp(r.free_to_sell, r.reorder_point) < 0
         return (
           <span className="inline-flex items-center gap-1.5">
-            <QtyCell value={r.free_to_sell} className={`font-bold ${!dIsPos(r.free_to_sell) ? 'text-rose-700' : ''}`} />
+            <QtyCell unit={r.unit ?? undefined} value={r.free_to_sell} className={`font-bold ${!dIsPos(r.free_to_sell) ? 'text-rose-700' : ''}`} />
             {!dIsPos(r.free_to_sell) ? <StatusBadge status="OUT_OF_STOCK" label="Out" /> : low ? <StatusBadge status="LOW" label="Low" /> : null}
           </span>
         )
       },
       sortValue: (r) => Number(r.free_to_sell),
     },
-    { key: 'pending_qc', header: 'Pending QC', align: 'right', render: (r) => <QtyCell value={r.pending_qc} />, sortValue: (r) => Number(r.pending_qc) },
-    { key: 'quarantined', header: 'Quarantined', align: 'right', render: (r) => <QtyCell value={r.quarantined} className={dIsPos(r.quarantined) ? 'text-purple-700' : ''} />, sortValue: (r) => Number(r.quarantined) },
-    { key: 'expired', header: 'Expired', align: 'right', render: (r) => <QtyCell value={r.expired} className={dIsPos(r.expired) ? 'text-rose-700' : ''} />, sortValue: (r) => Number(r.expired) },
-    { key: 'recalled', header: 'Recalled', align: 'right', render: (r) => <QtyCell value={r.recalled} className={dIsPos(r.recalled) ? 'text-purple-700' : ''} />, sortValue: (r) => Number(r.recalled) },
-    { key: 'in_transit', header: 'In transit', align: 'right', render: (r) => <QtyCell value={r.in_transit} className={dIsPos(r.in_transit) ? 'text-blue-700' : ''} />, sortValue: (r) => Number(r.in_transit) },
-    { key: 'on_order', header: 'On order', align: 'right', render: (r) => <QtyCell value={r.on_order} />, sortValue: (r) => Number(r.on_order) },
+    { key: 'pending_qc', header: 'Pending QC', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.pending_qc} />, sortValue: (r) => Number(r.pending_qc) },
+    { key: 'quarantined', header: 'Quarantined', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.quarantined} className={dIsPos(r.quarantined) ? 'text-purple-700' : ''} />, sortValue: (r) => Number(r.quarantined) },
+    { key: 'expired', header: 'Expired', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.expired} className={dIsPos(r.expired) ? 'text-rose-700' : ''} />, sortValue: (r) => Number(r.expired) },
+    { key: 'recalled', header: 'Recalled', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.recalled} className={dIsPos(r.recalled) ? 'text-purple-700' : ''} />, sortValue: (r) => Number(r.recalled) },
+    { key: 'in_transit', header: 'In transit', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.in_transit} className={dIsPos(r.in_transit) ? 'text-blue-700' : ''} />, sortValue: (r) => Number(r.in_transit) },
+    { key: 'on_order', header: 'On order', align: 'right', render: (r) => <QtyCell unit={r.unit ?? undefined} value={r.on_order} />, sortValue: (r) => Number(r.on_order) },
     { key: 'expiry', header: 'Nearest expiry', render: (r) => <ExpiryBadge date={r.nearest_expiry} />, sortValue: (r) => r.nearest_expiry ?? '' },
     ...(showCost ? [{ key: 'value', header: 'Value at cost', align: 'right' as const, render: (r: StockStateRow) => <MoneyCell value={r.value_at_cost} />, sortValue: (r: StockStateRow) => Number(r.value_at_cost ?? 0) }] : []),
   ]

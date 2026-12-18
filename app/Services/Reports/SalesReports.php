@@ -83,19 +83,19 @@ class SalesReports
     public function byProduct(ReportContext $ctx): array
     {
         $rows = $this->saleLines($ctx)
-            ->join('products as p', 'p.id', '=', 'l.product_id')
+            ->join('products as p', 'p.id', '=', 'l.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->leftJoin('product_categories as pc', 'pc.id', '=', 'p.category_id')
             ->when($ctx->filter('category_id'), fn ($q, $v) => $q->where('p.category_id', $v))
-            ->groupBy('l.product_id', 'p.code', 'p.name', 'pc.name')
-            ->selectRaw('l.product_id, p.code, p.name, pc.name as category, SUM(CASE WHEN l.is_bonus = 0 THEN l.qty_base ELSE 0 END) as qty_sold, SUM(CASE WHEN l.is_bonus = 1 THEN l.qty_base ELSE 0 END) as qty_bonus, SUM(l.line_total - l.tax_amount) as net, SUM(l.discount_amount) as discount, SUM(l.line_cost) as cost')
+            ->groupBy('l.product_id', 'p.code', 'p.name', 'um.code', 'pc.name')
+            ->selectRaw('l.product_id, p.code, p.name, um.code as unit, pc.name as category, SUM(CASE WHEN l.is_bonus = 0 THEN l.qty_base ELSE 0 END) as qty_sold, SUM(CASE WHEN l.is_bonus = 1 THEN l.qty_base ELSE 0 END) as qty_bonus, SUM(l.line_total - l.tax_amount) as net, SUM(l.discount_amount) as discount, SUM(l.line_cost) as cost')
             ->orderByDesc('net')->get()
             ->map(fn ($r) => $this->withMargin([
-                'product_id' => $r->product_id, 'code' => $r->code, 'name' => $r->name, 'category' => $r->category,
+                'product_id' => $r->product_id, 'code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'category' => $r->category,
                 'qty_sold' => $this->d($r->qty_sold), 'qty_bonus' => $this->d($r->qty_bonus), 'net_sales' => $this->d($r->net), 'discounts' => $this->d($r->discount), 'cogs' => $this->d($r->cost),
             ]))->all();
 
         return $this->result([
-            $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('category', 'Category'),
+            $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('category', 'Category'),
             $this->col('qty_sold', 'Qty sold (base)', 'qty'), $this->col('qty_bonus', 'Bonus qty', 'qty'),
             $this->col('net_sales', 'Net sales', 'money'), $this->col('discounts', 'Discounts', 'money'), $this->col('cogs', 'COGS', 'money'),
             $this->col('gross_profit', 'Gross profit', 'money'), $this->col('margin_pct', 'Margin %', 'pct'),
@@ -169,14 +169,14 @@ class SalesReports
     public function bonusGoodsCost(ReportContext $ctx): array
     {
         $rows = $this->saleLines($ctx)
-            ->join('products as p', 'p.id', '=', 'l.product_id')
+            ->join('products as p', 'p.id', '=', 'l.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->where('l.is_bonus', true)
-            ->groupBy('l.product_id', 'p.code', 'p.name')
-            ->selectRaw('p.code, p.name, COUNT(DISTINCT s.id) as sales, SUM(l.qty_base) as qty, SUM(l.line_cost) as cost')
+            ->groupBy('l.product_id', 'p.code', 'p.name', 'um.code')
+            ->selectRaw('p.code, p.name, um.code as unit, COUNT(DISTINCT s.id) as sales, SUM(l.qty_base) as qty, SUM(l.line_cost) as cost')
             ->orderByDesc('cost')->get()
-            ->map(fn ($r) => ['code' => $r->code, 'name' => $r->name, 'sales' => (int) $r->sales, 'qty_base' => $this->d($r->qty), 'cost' => $this->d($r->cost)])->all();
+            ->map(fn ($r) => ['code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'sales' => (int) $r->sales, 'qty_base' => $this->d($r->qty), 'cost' => $this->d($r->cost)])->all();
 
-        return $this->result([$this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('sales', 'Sales', 'int'), $this->col('qty_base', 'Free qty (base)', 'qty'), $this->col('cost', 'Cost of free goods', 'money')], $rows, ['sales', 'qty_base', 'cost']);
+        return $this->result([$this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('sales', 'Sales', 'int'), $this->col('qty_base', 'Free qty (base)', 'qty'), $this->col('cost', 'Cost of free goods', 'money')], $rows, ['sales', 'qty_base', 'cost']);
     }
 
     /**

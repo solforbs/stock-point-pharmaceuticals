@@ -42,11 +42,15 @@ class PurchaseOrder extends Model
         'single_source_reason', 'single_source_justification', 'status',
         'created_by', 'approved_by', 'sent_at', 'expected_date', 'transport_cost',
         'over_receipt_tolerance_pct', 'under_receipt_close_pct',
+        'is_draft', 'draft_payload', 'draft_revision',
     ];
 
     protected function casts(): array
     {
         return [
+            'is_draft' => 'boolean',
+            'draft_payload' => 'array',
+            'draft_revision' => 'integer',
             'sent_at' => 'datetime',
             'expected_date' => 'date:Y-m-d',
             'over_receipt_tolerance_pct' => 'decimal:2',

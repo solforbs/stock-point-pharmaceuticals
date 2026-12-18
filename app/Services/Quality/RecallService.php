@@ -232,7 +232,7 @@ class RecallService
     public function trace(Recall $recall): array
     {
         $batches = [];
-        foreach ($recall->batches()->with(['batch:id,batch_number,expiry_date,status', 'product:id,code,name'])->get() as $rb) {
+        foreach ($recall->batches()->with(['batch:id,batch_number,expiry_date,status', 'product:id,code,name,base_uom_id', 'product.baseUom:id,code'])->get() as $rb) {
             $stock = StockBalance::where('batch_id', $rb->batch_id)->with('store:id,code,name')->get()
                 ->map(fn (StockBalance $b) => ['store_id' => $b->store_id, 'store_code' => $b->store?->code, 'on_hand' => (string) $b->qty_on_hand]);
             $batches[] = $rb->toArray() + [

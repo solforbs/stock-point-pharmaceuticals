@@ -110,12 +110,12 @@ export default function PickListsPage() {
                       <td className="tabular">{i + 1}</td>
                       <td>{l.product?.name ?? l.product_id.slice(0, 8)}</td>
                       <td className="tabular">{l.batch?.batch_number ?? l.batch_id.slice(0, 8)}{l.batch && <div className="text-xs text-slate-500 tabular">exp {formatDate(l.batch.expiry_date)}</div>}</td>
-                      <td className="text-right"><QtyCell value={l.qty_to_pick_base} /></td>
+                      <td className="text-right"><QtyCell unit={l.product?.base_uom?.code} value={l.qty_to_pick_base} /></td>
                       <td>
                         {l.status === 'PENDING' ? (
                           <input value={picked[l.id] ?? String(Number(l.qty_to_pick_base))} onChange={(e) => setPicked({ ...picked, [l.id]: e.target.value.replace(/[^\d.]/g, '') })} className="ui-input h-8 w-24 tabular text-right text-sm" />
                         ) : (
-                          <QtyCell value={l.qty_picked_base} />
+                          <QtyCell unit={l.product?.base_uom?.code} value={l.qty_picked_base} />
                         )}
                       </td>
                       <td><StatusBadge status={l.status} /></td>

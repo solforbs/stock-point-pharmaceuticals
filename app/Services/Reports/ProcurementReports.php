@@ -40,11 +40,13 @@ class ProcurementReports
     {
         $rows = DB::table('purchase_order_lines as l')->join('purchase_orders as po', 'po.id', '=', 'l.purchase_order_id')
             ->join('products as p', 'p.id', '=', 'l.product_id')->join('units_of_measure as u', 'u.id', '=', 'l.uom_id')->join('suppliers as s', 's.id', '=', 'po.supplier_id')
+            ->join('product_uoms as pu', fn ($j) => $j->on('pu.product_id', '=', 'l.product_id')->on('pu.uom_id', '=', 'l.uom_id'))
             ->leftJoin('goods_receipt_lines as g', 'g.purchase_order_line_id', '=', 'l.id')
+            ->leftJoin('product_uoms as gu', fn ($j) => $j->on('gu.product_id', '=', 'g.product_id')->on('gu.uom_id', '=', 'g.uom_id'))
             ->where('po.branch_id', $ctx->branchId)->whereIn('po.status', ['APPROVED', 'SENT', 'PARTIALLY_RECEIVED'])
-            ->groupBy('l.id', 'po.doc_number', 's.name', 'p.code', 'p.name', 'u.code', 'l.qty_ordered', 'l.unit_price', 'po.expected_date')
-            ->havingRaw('l.qty_ordered - COALESCE(SUM(g.qty_accepted), 0) > 0')
-            ->selectRaw('po.doc_number, s.name as supplier, p.code, p.name, u.code as uom, l.qty_ordered, COALESCE(SUM(g.qty_accepted), 0) as received, l.qty_ordered - COALESCE(SUM(g.qty_accepted), 0) as outstanding, l.unit_price, po.expected_date')
+            ->groupBy('l.id', 'po.doc_number', 's.name', 'p.code', 'p.name', 'u.code', 'l.qty_ordered', 'l.unit_price', 'po.expected_date', 'pu.factor_to_base')
+            ->havingRaw('l.qty_ordered - COALESCE(SUM(g.qty_accepted * gu.factor_to_base), 0) / pu.factor_to_base > 0')
+            ->selectRaw('po.doc_number, s.name as supplier, p.code, p.name, u.code as uom, l.qty_ordered, COALESCE(SUM(g.qty_accepted * gu.factor_to_base), 0) / pu.factor_to_base as received, l.qty_ordered - COALESCE(SUM(g.qty_accepted * gu.factor_to_base), 0) / pu.factor_to_base as outstanding, l.unit_price, po.expected_date')
             ->orderBy('po.expected_date')->get()
             ->map(fn ($r) => ['doc_number' => $r->doc_number, 'supplier' => $r->supplier, 'code' => $r->code, 'name' => $r->name, 'uom' => $r->uom, 'qty_ordered' => $this->d($r->qty_ordered), 'received' => $this->d($r->received), 'outstanding' => $this->d($r->outstanding), 'outstanding_value' => bcmul($this->d($r->outstanding), $this->d($r->unit_price), 4), 'expected_date' => $r->expected_date])->all();
 
@@ -57,7 +59,7 @@ class ProcurementReports
     public function supplierPerformance(ReportContext $ctx): array
     {
         $rows = DB::table('suppliers as s')
-            ->leftJoin('purchase_orders as po', fn ($j) => $j->on('po.supplier_id', '=', 's.id')->where('po.branch_id', $ctx->branchId)->whereBetween('po.created_at', [$ctx->fromDateTime(), $ctx->toDateTime()]))
+            ->leftJoin('purchase_orders as po', fn ($j) => $j->on('po.supplier_id', '=', 's.id')->where('po.branch_id', $ctx->branchId)->where('po.is_draft', false)->whereBetween('po.created_at', [$ctx->fromDateTime(), $ctx->toDateTime()]))
             ->leftJoin('goods_receipts as g', fn ($j) => $j->on('g.purchase_order_id', '=', 'po.id')->where('g.status', 'POSTED'))
             ->leftJoin('goods_receipt_lines as gl', 'gl.goods_receipt_id', '=', 'g.id')
             ->where('s.organisation_id', $ctx->organisationId)
@@ -95,19 +97,19 @@ class ProcurementReports
     {
         $rows = DB::table('supplier_invoice_lines as il')->join('supplier_invoices as i', 'i.id', '=', 'il.supplier_invoice_id')
             ->join('purchase_order_lines as pl', 'pl.id', '=', 'il.purchase_order_line_id')->join('purchase_orders as po', 'po.id', '=', 'pl.purchase_order_id')
-            ->join('products as p', 'p.id', '=', 'il.product_id')->join('suppliers as s', 's.id', '=', 'i.supplier_id')
+            ->join('products as p', 'p.id', '=', 'il.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'pl.uom_id')->join('suppliers as s', 's.id', '=', 'i.supplier_id')
             ->where('i.branch_id', $ctx->branchId)->whereBetween('i.invoice_date', [$ctx->from, $ctx->to])
             ->whereRaw('il.unit_price <> pl.unit_price')
             ->orderBy('i.invoice_date')
-            ->get(['i.invoice_number', 'i.invoice_date', 'i.match_status', 's.name as supplier', 'po.doc_number as po', 'p.code', 'p.name', 'il.qty', 'pl.unit_price as po_price', 'il.unit_price as invoice_price'])
+            ->get(['i.invoice_number', 'i.invoice_date', 'i.match_status', 's.name as supplier', 'po.doc_number as po', 'p.code', 'p.name', 'um.code as unit', 'il.qty', 'pl.unit_price as po_price', 'il.unit_price as invoice_price'])
             ->map(function ($r) {
                 $diff = bcsub($this->d($r->invoice_price), $this->d($r->po_price), 4);
 
-                return ['invoice_number' => $r->invoice_number, 'invoice_date' => $r->invoice_date, 'match_status' => $r->match_status, 'supplier' => $r->supplier, 'po' => $r->po, 'code' => $r->code, 'name' => $r->name, 'qty' => $this->d($r->qty),
+                return ['invoice_number' => $r->invoice_number, 'invoice_date' => $r->invoice_date, 'match_status' => $r->match_status, 'supplier' => $r->supplier, 'po' => $r->po, 'code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'qty' => $this->d($r->qty),
                     'po_price' => $this->d($r->po_price), 'invoice_price' => $this->d($r->invoice_price), 'variance_unit' => $diff, 'variance_pct' => $this->pct($diff, $this->d($r->po_price)), 'variance_line' => bcmul($diff, $this->d($r->qty), 4)];
             })->all();
 
-        return $this->result([$this->col('invoice_number', 'Invoice'), $this->col('invoice_date', 'Date', 'date'), $this->col('match_status', 'Match'), $this->col('supplier', 'Supplier'), $this->col('po', 'PO'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('qty', 'Qty', 'qty'), $this->col('po_price', 'PO price', 'money'), $this->col('invoice_price', 'Invoice price', 'money'), $this->col('variance_unit', 'Variance/unit', 'money'), $this->col('variance_pct', 'Variance %', 'pct'), $this->col('variance_line', 'Variance (line)', 'money')], $rows, ['variance_line']);
+        return $this->result([$this->col('invoice_number', 'Invoice'), $this->col('invoice_date', 'Date', 'date'), $this->col('match_status', 'Match'), $this->col('supplier', 'Supplier'), $this->col('po', 'PO'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('qty', 'Qty', 'qty'), $this->col('po_price', 'PO price', 'money'), $this->col('invoice_price', 'Invoice price', 'money'), $this->col('variance_unit', 'Variance/unit', 'money'), $this->col('variance_pct', 'Variance %', 'pct'), $this->col('variance_line', 'Variance (line)', 'money')], $rows, ['variance_line']);
     }
 
     /**

@@ -327,6 +327,7 @@ class AssistantCommands
         // A purchase order has no stored total: it is its lines, as the
         // Purchase Orders screen computes it.
         $orders = PurchaseOrder::where('branch_id', $this->branchId)
+            ->where('is_draft', false)
             ->with('supplier:id,name')
             ->addSelect(['ordered_value' => DB::table('purchase_order_lines')
                 ->whereColumn('purchase_order_lines.purchase_order_id', 'purchase_orders.id')

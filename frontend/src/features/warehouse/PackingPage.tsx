@@ -136,7 +136,7 @@ function PackForm({ list, onDone }: { list: PackingListDetail; onDone: () => voi
   const lineColumns: Column<PickingList['lines'][number]>[] = [
     { key: 'product', header: 'Product', render: (l) => <><span className="font-semibold">{l.product?.name ?? '—'}</span><div className="text-xs text-slate-500 font-mono tabular">{l.product?.code}</div></> },
     { key: 'batch', header: 'Batch', render: (l) => <span className="tabular">{l.batch?.batch_number ?? '—'}</span> },
-    { key: 'qty', header: 'Picked (base)', align: 'right', render: (l) => <QtyCell value={l.qty_picked_base} /> },
+    { key: 'qty', header: 'Picked (base)', align: 'right', render: (l) => <QtyCell unit={l.product?.base_uom?.code} value={l.qty_picked_base} /> },
     { key: 'status', header: 'Line', render: (l) => <StatusBadge status={l.status} /> },
   ]
 

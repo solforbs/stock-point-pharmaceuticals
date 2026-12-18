@@ -30,8 +30,7 @@ class DocumentListController extends ApiController
         $order = PurchaseOrder::where('branch_id', $this->branchId($request))
             ->with([
                 'supplier:id,code,name,licence_expiry,status',
-                // qty_received = Σ accepted across every GRN for the line (Part 9.2 outstanding quantity).
-                'lines' => fn ($q) => $q->withSum('goodsReceiptLines as qty_received', 'qty_accepted'),
+                'lines.goodsReceiptLines',
                 // tax_code_id so the goods receipt can show the VAT treatment the product carries today.
                 // The product's units come along so a draft's lines can be re-priced in another pack when edited.
                 'lines.product:id,code,name,tax_code_id', 'lines.product.uoms.uom:id,code', 'lines.uom:id,code,name',
@@ -43,6 +42,9 @@ class DocumentListController extends ApiController
         $shares = $order->transportShares();
         foreach ($order->lines as $line) {
             $share = $shares[(string) $line->id] ?? '0.0000';
+            // qty_received = Σ accepted across every GRN for the line, in the ordered unit (Part 9.2).
+            $line->setAttribute('qty_received', $line->goodsReceiptLines->isEmpty() ? null : $line->qtyAccepted($line->goodsReceiptLines));
+            $line->unsetRelation('goodsReceiptLines');
             $line->setAttribute('transport_per_unit', $share);
             $line->setAttribute('landed_unit_price', $line->unit_price === null ? null : bcadd((string) $line->unit_price, $share, 4));
         }
@@ -98,7 +100,7 @@ class DocumentListController extends ApiController
         return response()->json(
             SupplierInvoice::where('branch_id', $this->branchId($request))
                 ->with([
-                    'supplier:id,code,name', 'lines.product:id,code,name', 'lines.purchaseOrderLine:id,purchase_order_id,uom_id,qty_ordered,unit_price',
+                    'supplier:id,code,name', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.purchaseOrderLine:id,purchase_order_id,uom_id,qty_ordered,unit_price',
                     'lines.purchaseOrderLine.purchaseOrder:id,doc_number', 'lines.purchaseOrderLine.uom:id,code',
                 ])
                 ->findOrFail($invoice)
@@ -122,7 +124,7 @@ class DocumentListController extends ApiController
         $this->requirePermission($request, 'stock.view');
 
         $adjustment = StockAdjustment::whereIn('store_id', $this->storeIds($request))
-            ->with(['store:id,code,name', 'lines.product:id,code,name', 'lines.batch:id,batch_number,expiry_date'])
+            ->with(['store:id,code,name', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.batch:id,batch_number,expiry_date'])
             ->findOrFail($adjustment);
         $payload = $adjustment->toArray();
         if (! $request->user()->can('product.cost.view')) {
@@ -153,7 +155,7 @@ class DocumentListController extends ApiController
 
         return response()->json(
             DeliveryNote::where('branch_id', $this->branchId($request))
-                ->with(['salesOrder:id,doc_number,customer_id,status', 'salesOrder.customer:id,code,name', 'lines.product:id,code,name', 'lines.batchAllocations.batch:id,batch_number,expiry_date'])
+                ->with(['salesOrder:id,doc_number,customer_id,status', 'salesOrder.customer:id,code,name', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.batchAllocations.batch:id,batch_number,expiry_date'])
                 ->findOrFail($note)
         );
     }
@@ -176,7 +178,7 @@ class DocumentListController extends ApiController
 
         return response()->json(
             PickingList::where('branch_id', $this->branchId($request))
-                ->with(['salesOrder:id,doc_number,customer_id,status', 'salesOrder.customer:id,code,name', 'lines.product:id,code,name', 'lines.batch:id,batch_number,expiry_date', 'deliveryNotes:id,picking_list_id,doc_number,status'])
+                ->with(['salesOrder:id,doc_number,customer_id,status', 'salesOrder.customer:id,code,name', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.batch:id,batch_number,expiry_date', 'deliveryNotes:id,picking_list_id,doc_number,status'])
                 ->findOrFail($list)
         );
     }

@@ -32,7 +32,7 @@ class OrderController extends ApiController
     /** What the quotation screen shows, and what its line editor needs of each product. */
     private const QUOTATION_DETAIL = [
         'lines.product:id,code,name,strength,is_discrete,default_price,base_uom_id',
-        'lines.product.baseUom', 'lines.product.uoms.uom', 'customer:id,code,name',
+        'lines.product.baseUom', 'lines.product.uoms.uom', 'lines.uom:id,code', 'customer:id,code,name',
     ];
 
     public function storeQuotation(Request $request, QuotationService $quotations): JsonResponse
@@ -200,7 +200,7 @@ class OrderController extends ApiController
     {
         $this->requirePermission($request, 'sale.view');
 
-        return response()->json($this->findOrder($request, $order)->load(['lines.product:id,code,name', 'customer:id,code,name']));
+        return response()->json($this->findOrder($request, $order)->load(['lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.uom:id,code', 'customer:id,code,name']));
     }
 
     public function confirmSalesOrder(Request $request, string $order, SalesOrderService $orders, CustomerOrderNotifier $customer): JsonResponse

@@ -31,7 +31,7 @@ function Row({ line, storeId, statuses, reasons, onChange, onRemove }: { line: B
           <option value="">Batch…</option>
           {batches.map((b) => (
             <option key={b.batch_id} value={b.batch_id}>
-              {b.batch_number}{b.brand_name ? ` (${b.brand_name})` : ''} · exp {formatDate(b.expiry_date)} · {formatQty(b.on_hand)} on hand · {titleCase(b.status)}
+              {b.batch_number}{b.brand_name ? ` (${b.brand_name})` : ''} · exp {formatDate(b.expiry_date)} · {formatQty(b.on_hand)} {line.product.base_uom?.code ?? ''} on hand · {titleCase(b.status)}
             </option>
           ))}
         </select>
@@ -39,6 +39,7 @@ function Row({ line, storeId, statuses, reasons, onChange, onRemove }: { line: B
       </td>
       <td>
         <input type="text" inputMode="decimal" value={line.qty_base} onChange={(e) => onChange({ qty_base: e.target.value.replace(/[^\d.]/g, '') })} className="ui-input h-8 w-24 tabular text-right text-sm" />
+        <span className="text-xs text-slate-500 ml-1">{line.product.base_uom?.code}</span>
         {chosen && Number(line.qty_base) > Number(chosen.on_hand) && <div className="text-xs text-amber-700 font-medium mt-0.5">Above on-hand</div>}
       </td>
       {reasons && (

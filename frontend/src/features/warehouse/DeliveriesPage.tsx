@@ -94,7 +94,7 @@ function DeliveryNoteDrawer({ id, onClose }: { id: string | null; onClose: () =>
               {(d.lines ?? []).map((l) => (
                 <tr key={l.id}>
                   <td>{l.product?.name ?? l.product_id.slice(0, 8)}</td>
-                  <td className="text-right"><QtyCell value={l.qty_base ?? l.qty_dispatched_base ?? (l.batch_allocations ?? []).reduce((s, a) => s + Number(a.qty_base), 0).toFixed(4)} /></td>
+                  <td className="text-right"><QtyCell unit={l.product?.base_uom?.code} value={l.qty_base ?? l.qty_dispatched_base ?? (l.batch_allocations ?? []).reduce((s, a) => s + Number(a.qty_base), 0).toFixed(4)} /></td>
                   <td className="tabular text-xs">{(l.batch_allocations ?? []).map((a) => `${a.batch?.batch_number ?? a.batch_id.slice(0, 8)} ×${formatQty(a.qty_base)}${a.batch ? ` (exp ${formatDate(a.batch.expiry_date)})` : ''}`).join(', ') || '—'}</td>
                 </tr>
               ))}

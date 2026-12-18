@@ -101,7 +101,7 @@ class InventoryController extends ApiController
             ->when($filters['txn_type'] ?? null, fn ($q, $v) => $q->where('txn_type', $v))
             ->when($filters['from'] ?? null, fn ($q, $v) => $q->whereDate('txn_datetime', '>=', $v))
             ->when($filters['to'] ?? null, fn ($q, $v) => $q->whereDate('txn_datetime', '<=', $v))
-            ->with(['product:id,code,name', 'batch:id,batch_number,expiry_date', 'store:id,code', 'user:id,name'])
+            ->with(['product:id,code,name,base_uom_id', 'product.baseUom:id,code', 'batch:id,batch_number,expiry_date', 'store:id,code', 'user:id,name'])
             ->orderBy('txn_datetime')->orderBy('created_at');
 
         $showCost = $request->user()->can('product.cost.view');
@@ -181,7 +181,7 @@ class InventoryController extends ApiController
             ->when($filters['product_id'] ?? null, fn ($q, $v) => $q->where('product_id', $v))
             ->when($filters['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
             ->when(isset($filters['expiring_within_days']), fn ($q) => $q->whereDate('expiry_date', '<=', now()->addDays((int) $filters['expiring_within_days'])->toDateString()))
-            ->with(['product:id,code,name', 'supplier:id,code,name'])
+            ->with(['product:id,code,name,base_uom_id', 'product.baseUom:id,code', 'supplier:id,code,name'])
             ->withSum('balances as qty_on_hand', 'qty_on_hand')
             ->orderBy('expiry_date')
             ->paginate($filters['per_page'] ?? 50);
@@ -195,7 +195,7 @@ class InventoryController extends ApiController
         $this->requirePermission($request, 'stock.view');
 
         $batch = ProductBatch::where('organisation_id', $this->organisationId($request))
-            ->with(['product:id,code,name', 'supplier:id,code,name', 'balances.store:id,code,name'])
+            ->with(['product:id,code,name,base_uom_id', 'product.baseUom:id,code', 'supplier:id,code,name', 'balances.store:id,code,name'])
             ->findOrFail($batch);
 
         $movements = StockLedger::where('batch_id', $batch->id)

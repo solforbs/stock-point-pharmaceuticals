@@ -173,7 +173,7 @@ function DisposalDrawer({ id, onClose }: { id: string | null; onClose: () => voi
             <thead><tr><th>Product</th><th>Batch</th><th className="text-right">Qty (base)</th><th className="text-right">Unit cost</th><th className="text-right">Value</th></tr></thead>
             <tbody>
               {(d.lines ?? []).map((l) => (
-                <tr key={l.id}><td>{l.product?.name ?? l.product_id.slice(0, 8)}</td><td className="tabular font-mono">{l.batch?.batch_number ?? l.batch_id.slice(0, 8)}{l.batch && <div className="text-xs text-slate-500 font-sans">exp {formatDate(l.batch.expiry_date)} · {titleCase(l.batch.status)}</div>}</td><td className="text-right"><QtyCell value={l.qty_base} /></td><td className="text-right"><MoneyCell value={l.unit_cost} /></td><td className="text-right"><MoneyCell value={l.line_value} /></td></tr>
+                <tr key={l.id}><td>{l.product?.name ?? l.product_id.slice(0, 8)}</td><td className="tabular font-mono">{l.batch?.batch_number ?? l.batch_id.slice(0, 8)}{l.batch && <div className="text-xs text-slate-500 font-sans">exp {formatDate(l.batch.expiry_date)} · {titleCase(l.batch.status)}</div>}</td><td className="text-right"><QtyCell unit={l.product?.base_uom?.code} value={l.qty_base} /></td><td className="text-right"><MoneyCell value={l.unit_cost} /></td><td className="text-right"><MoneyCell value={l.line_value} /></td></tr>
               ))}
             </tbody>
           </table>

@@ -30,7 +30,7 @@ class StockCountController extends ApiController
     {
         $this->requirePermission($request, 'stock.view');
 
-        $count = $this->find($request, $count)->load(['store:id,code,name', 'lines.batch:id,batch_number,expiry_date', 'lines.product:id,code,name']);
+        $count = $this->find($request, $count)->load(['store:id,code,name', 'lines.batch:id,batch_number,expiry_date', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code']);
         $payload = $count->toArray();
         if (! $request->user()->can('product.cost.view')) {
             foreach ($payload['lines'] as &$line) {

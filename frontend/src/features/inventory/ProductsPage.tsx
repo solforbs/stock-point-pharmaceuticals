@@ -61,7 +61,7 @@ export default function ProductsPage() {
     { key: 'price', header: 'Default price', sortKey: 'default_price', align: 'right', render: (p) => <MoneyCell value={p.default_price} /> },
     ...(canSeeStock
       ? ([
-          { key: 'on_hand', header: 'On hand', sortable: false, align: 'right', render: (p) => <QtyCell value={p.stock?.on_hand ?? '0'} /> },
+          { key: 'on_hand', header: 'On hand', sortable: false, align: 'right', render: (p) => <QtyCell unit={p.base_uom?.code} value={p.stock?.on_hand ?? '0'} /> },
           {
             key: 'free',
             header: 'Free to sell',
@@ -70,7 +70,7 @@ export default function ProductsPage() {
             render: (p) => {
               const free = Number(p.stock?.free_to_sell ?? 0)
               const low = Number(p.reorder_point) > 0 && free < Number(p.reorder_point)
-              return <span className={low ? 'text-rose-700 font-semibold' : ''} title={low ? `Below reorder point ${p.reorder_point}` : undefined}><QtyCell value={p.stock?.free_to_sell ?? '0'} /></span>
+              return <span className={low ? 'text-rose-700 font-semibold' : ''} title={low ? `Below reorder point ${p.reorder_point}` : undefined}><QtyCell unit={p.base_uom?.code} value={p.stock?.free_to_sell ?? '0'} /></span>
             },
           },
           {

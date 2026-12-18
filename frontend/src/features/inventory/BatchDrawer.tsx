@@ -73,7 +73,7 @@ export function BatchDrawer({ id, onClose }: BatchDrawerProps) {
               { label: 'Supplier-document check', value: b.verification_status ? <StatusBadge status={b.verification_status} /> : 'Not checked' },
               { label: 'QC released', value: formatDateTime(b.qc_released_at) },
               ...(showCost ? [{ label: 'Unit / landed cost', value: <><MoneyCell value={b.unit_cost} /> / <MoneyCell value={b.landed_unit_cost} /></> }] : []),
-              { label: 'Distributed (base)', value: <QtyCell value={b.distributed_base ?? '0'} /> },
+              { label: 'Distributed (base)', value: <QtyCell unit={b.product?.base_uom?.code} value={b.distributed_base ?? '0'} /> },
             ]}
           />
           <Card title="Balances by store">
@@ -85,8 +85,8 @@ export function BatchDrawer({ id, onClose }: BatchDrawerProps) {
                 {(b.balances ?? []).map((bal) => (
                   <tr key={bal.id}>
                     <td>{bal.store?.code ?? bal.store_id.slice(0, 8)}</td>
-                    <td className="text-right"><QtyCell value={bal.qty_on_hand} /></td>
-                    <td className="text-right"><QtyCell value={bal.qty_reserved} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={bal.qty_on_hand} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={bal.qty_reserved} /></td>
                     {showCost && <td className="text-right"><MoneyCell value={bal.wac} /></td>}
                   </tr>
                 ))}
@@ -105,7 +105,7 @@ export function BatchDrawer({ id, onClose }: BatchDrawerProps) {
                     <td>{m.user?.name ?? '—'}</td>
                     <td>{titleCase(m.txn_type)}</td>
                     <td>{m.store?.code ?? '—'}</td>
-                    <td className="text-right"><QtyCell value={m.qty_base} /></td>
+                    <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={m.qty_base} /></td>
                     {showCost && <td className="text-right"><MoneyCell value={m.unit_cost} /></td>}
                     <td className="text-slate-500 tabular">{m.source_doc_type ? `${titleCase(m.source_doc_type)} ${m.source_doc_id?.slice(0, 8) ?? ''}` : '—'}</td>
                   </tr>
@@ -128,7 +128,7 @@ export function BatchDrawer({ id, onClose }: BatchDrawerProps) {
                       <td className="tabular">{formatDateTime(r.posted_at)}</td>
                       <td><StatusBadge status={r.sale_mode} /></td>
                       <td>{r.customer_name ?? 'Walk-in'}</td>
-                      <td className="text-right"><QtyCell value={r.qty_base} />{r.is_bonus && <span className="ml-1 text-xs font-bold text-emerald-700">FREE</span>}</td>
+                      <td className="text-right"><QtyCell unit={b.product?.base_uom?.code} value={r.qty_base} />{r.is_bonus && <span className="ml-1 text-xs font-bold text-emerald-700">FREE</span>}</td>
                     </tr>
                   ))}
                 </tbody>

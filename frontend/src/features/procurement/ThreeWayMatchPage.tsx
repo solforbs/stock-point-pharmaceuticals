@@ -16,6 +16,7 @@ import type { Decimal, MatchResult, NamedRef, Paginated, SupplierInvoice } from 
 type ComparisonLine = {
   line_id: string
   product: { id: string; code: string | null; name: string | null }
+  unit: string | null
   po_number: string | null
   grn_numbers: string[]
   qty_ordered: Decimal | null
@@ -193,10 +194,10 @@ function ComparisonPanel({ id }: { id: string }) {
                   <div className="font-semibold text-slate-800">{line.product.name ?? line.product.id}</div>
                   <div className="text-xs text-slate-500">{line.product.code} {line.po_number && <>· {line.po_number}</>} {line.grn_numbers.length > 0 && <>· {line.grn_numbers.join(', ')}</>}</div>
                 </td>
-                <td className="px-2 py-2 bg-slate-50/80 text-right">{line.qty_ordered !== null ? <QtyCell value={line.qty_ordered} /> : '—'}</td>
+                <td className="px-2 py-2 bg-slate-50/80 text-right">{line.qty_ordered !== null ? <QtyCell unit={line.unit ?? undefined} value={line.qty_ordered} /> : '—'}</td>
                 <td className="px-2 py-2 bg-slate-50/80 text-right">{line.po_unit_price !== null ? <MoneyCell value={line.po_unit_price} /> : '—'}</td>
-                <td className={`px-2 py-2 bg-blue-50/60 text-right ${line.checks.quantity === false ? 'text-rose-700 font-semibold' : ''}`}>{line.qty_accepted !== null ? <QtyCell value={line.qty_accepted} /> : '—'}</td>
-                <td className={`px-2 py-2 bg-violet-50/60 text-right ${line.checks.quantity === false ? 'text-rose-700 font-semibold' : ''}`}><QtyCell value={line.qty_invoiced} /></td>
+                <td className={`px-2 py-2 bg-blue-50/60 text-right ${line.checks.quantity === false ? 'text-rose-700 font-semibold' : ''}`}>{line.qty_accepted !== null ? <QtyCell unit={line.unit ?? undefined} value={line.qty_accepted} /> : '—'}</td>
+                <td className={`px-2 py-2 bg-violet-50/60 text-right ${line.checks.quantity === false ? 'text-rose-700 font-semibold' : ''}`}><QtyCell unit={line.unit ?? undefined} value={line.qty_invoiced} /></td>
                 <td className={`px-2 py-2 bg-violet-50/60 text-right ${line.checks.price === false ? 'text-rose-700 font-semibold' : ''}`}><MoneyCell value={line.invoice_unit_price} /></td>
                 <td className="py-2 pr-3 text-right tabular text-xs">
                   {line.price_variance_per_unit !== null ? <>{Number(line.price_variance_per_unit) > 0 ? '+' : ''}{Number(line.price_variance_per_unit).toFixed(2)} ({line.price_variance_pct}%)</> : '—'}

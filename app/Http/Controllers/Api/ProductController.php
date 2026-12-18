@@ -8,6 +8,7 @@ use App\Models\Product;
 use App\Models\ProductPrice;
 use App\Models\ProductUom;
 use App\Models\Store;
+use App\Services\Inventory\BaseUnitChange;
 use App\Services\Inventory\InventoryReport;
 use App\Services\Pricing\TaxResolver;
 use App\Services\Sales\ProductInsight;
@@ -15,6 +16,7 @@ use App\Services\Tenancy\TenantRules;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -340,7 +342,7 @@ class ProductController extends ApiController
     }
 
     /** PATCH /api/products/{id} — base UOM immutable once stock exists (Part 5.3). */
-    public function update(Request $request, string $product): JsonResponse
+    public function update(Request $request, string $product, BaseUnitChange $baseUnit): JsonResponse
     {
         $this->requirePermission($request, 'product.edit');
         $organisationId = $this->organisationId($request);
@@ -365,15 +367,22 @@ class ProductController extends ApiController
             'is_active' => ['sometimes', 'boolean'],
         ]);
 
-        if (isset($validated['base_uom_id']) && $validated['base_uom_id'] !== $product->base_uom_id
-            && DB::table('stock_ledgers')->where('product_id', $product->id)->exists()) {
-            return $this->error('BASE_UOM_LOCKED', 'The base unit cannot change once stock has moved (Part 5.3). Create a new product instead.', 422);
+        $newBaseUomId = $validated['base_uom_id'] ?? null;
+        $changesBaseUnit = $newBaseUomId !== null && $newBaseUomId !== $product->base_uom_id;
+        if ($changesBaseUnit && ($reason = $baseUnit->refusalReason($product, $newBaseUomId))) {
+            return $this->error('BASE_UOM_LOCKED', $reason, 422);
         }
 
-        DB::transaction(function () use ($product, $validated, $request) {
+        DB::transaction(function () use ($product, $validated, $request, $baseUnit, $newBaseUomId, $changesBaseUnit) {
             $original = $product->getRawOriginal();
-            $product->update($validated + ['updated_by' => $request->user()->id]);
+            if ($changesBaseUnit) {
+                $baseUnit->apply($product, $newBaseUomId);
+            }
+            $product->update(Arr::except($validated, 'base_uom_id') + ['updated_by' => $request->user()->id]);
             $changed = array_values(array_diff(array_keys($product->getChanges()), ['updated_by', 'updated_at']));
+            if ($changesBaseUnit) {
+                $changed = array_values(array_unique([...$changed, 'base_uom_id']));
+            }
 
             if ($changed !== []) {
                 AuditLog::record('PRODUCT_UPDATED', 'product', $product->id, [

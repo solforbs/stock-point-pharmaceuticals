@@ -32,14 +32,14 @@
                     <td>{{ $line->product?->name }}</td>
                     <td>{{ $allocation->batch?->batch_number }}</td>
                     <td>{{ $allocation->batch?->expiry_date?->format('M Y') }}</td>
-                    <td class="num">{{ $qty($allocation->qty_base) }}</td>
+                    <td class="num">{{ $qty($allocation->qty_base) }} {{ $line->product?->baseUom?->code }}</td>
                 </tr>
             @empty
                 <tr>
                     <td>{{ $loop->iteration }}</td>
                     <td>{{ $line->product?->name }}</td>
                     <td colspan="2">—</td>
-                    <td class="num">{{ $qty($line->qty_base) }}</td>
+                    <td class="num">{{ $qty($line->qty_base) }} {{ $line->product?->baseUom?->code }}</td>
                 </tr>
             @endforelse
         @endforeach

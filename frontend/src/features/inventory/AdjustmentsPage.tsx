@@ -222,7 +222,7 @@ function AdjustmentDrawer({ id, onClose }: { id: string | null; onClose: () => v
                 <tr key={l.id}>
                   <td>{l.product?.name ?? l.product_id.slice(0, 8)}</td>
                   <td className="tabular">{l.batch?.batch_number ?? l.batch_id.slice(0, 8)}{l.batch && <div className="text-xs text-slate-500 tabular">exp {formatDate(l.batch.expiry_date)}</div>}</td>
-                  <td className="text-right"><QtyCell value={l.qty_base} className="font-semibold" /></td>
+                  <td className="text-right"><QtyCell unit={l.product?.base_uom?.code} value={l.qty_base} className="font-semibold" /></td>
                   {showCost && <td className="text-right"><MoneyCell value={l.unit_cost} /></td>}
                   {showCost && <td className="text-right"><MoneyCell value={l.line_value} /></td>}
                 </tr>

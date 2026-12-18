@@ -126,7 +126,7 @@ class DocumentPdfController extends ApiController
         $this->requirePermission($request, 'warehouse.dispatch');
 
         $note = DeliveryNote::where('branch_id', $this->branchId($request))
-            ->with(['salesOrder.customer', 'lines.product:id,code,name', 'lines.batchAllocations.batch:id,batch_number,expiry_date'])
+            ->with(['salesOrder.customer', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.batchAllocations.batch:id,batch_number,expiry_date'])
             ->findOrFail($note);
 
         AuditLog::record('DELIVERY_NOTE_PRINTED', 'delivery_note', $note->id, ['reference' => $note->doc_number]);

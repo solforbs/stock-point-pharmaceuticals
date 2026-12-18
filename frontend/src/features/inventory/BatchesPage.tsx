@@ -37,7 +37,7 @@ export default function BatchesPage() {
     { key: 'product', header: 'Product', render: (b) => b.product?.name ?? b.product_id.slice(0, 8), sortValue: (b) => b.product?.name ?? '' },
     { key: 'expiry', header: 'Expiry', render: (b) => <ExpiryBadge date={b.expiry_date} />, sortValue: (b) => b.expiry_date },
     { key: 'status', header: 'Status', render: (b) => <StatusBadge status={b.status} /> },
-    { key: 'qty', header: 'On hand', align: 'right', render: (b) => <QtyCell value={b.qty_on_hand ?? '0'} />, sortValue: (b) => Number(b.qty_on_hand ?? 0) },
+    { key: 'qty', header: 'On hand', align: 'right', render: (b) => <QtyCell unit={b.product?.base_uom?.code} value={b.qty_on_hand ?? '0'} />, sortValue: (b) => Number(b.qty_on_hand ?? 0) },
     { key: 'supplier', header: 'Supplier', render: (b) => b.supplier?.name ?? '—' },
     ...(showCost ? [{ key: 'cost', header: 'Landed cost', align: 'right' as const, render: (b: ProductBatch) => <MoneyCell value={b.landed_unit_cost} /> }] : []),
   ]

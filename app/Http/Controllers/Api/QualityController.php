@@ -108,7 +108,7 @@ class QualityController extends ApiController
     {
         $this->requirePermission($request, 'stock.view');
 
-        return response()->json($this->findDisposal($request, $disposal)->load(['store:id,code,name', 'lines.product:id,code,name', 'lines.batch:id,batch_number,expiry_date,status']));
+        return response()->json($this->findDisposal($request, $disposal)->load(['store:id,code,name', 'lines.product:id,code,name,base_uom_id', 'lines.product.baseUom:id,code', 'lines.batch:id,batch_number,expiry_date,status']));
     }
 
     public function storeWasteDisposal(Request $request, WasteDisposalService $waste): JsonResponse

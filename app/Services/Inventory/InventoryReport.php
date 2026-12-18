@@ -29,6 +29,7 @@ class InventoryReport
             ->join('products as p', 'p.id', '=', 'b.product_id')
             ->join('stores as s', 's.id', '=', 'b.store_id')
             ->leftJoin('product_categories as c', 'c.id', '=', 'p.category_id')
+            ->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->where('p.organisation_id', $organisationId)
             ->when($categoryIds !== null, fn ($q) => $q->whereIn('p.category_id', $categoryIds))
             ->when($productId, fn ($q) => $q->where('b.product_id', $productId))
@@ -38,7 +39,7 @@ class InventoryReport
             // A sold-out batch keeps a balance row of zeros: it adds nothing, and they pile up.
             ->where(fn ($q) => $q->where('b.qty_on_hand', '!=', 0)->orWhere('b.qty_reserved', '!=', 0)->orWhere('b.qty_quarantined', '!=', 0))
             ->select([
-                'b.product_id', 'p.code as product_code', 'p.name as product_name', 'p.reorder_point', 'p.category_id', 'c.name as category_name',
+                'b.product_id', 'p.code as product_code', 'p.name as product_name', 'p.reorder_point', 'p.category_id', 'c.name as category_name', 'um.code as unit',
                 'b.store_id', 's.code as store_code', 's.name as store_name', 's.branch_id',
                 'b.batch_id', 'pb.batch_number', 'pb.brand_name', 'pb.expiry_date', 'pb.status', 'b.qty_on_hand', 'b.qty_reserved', 'b.qty_quarantined', 'b.wac',
             ])
@@ -52,7 +53,7 @@ class InventoryReport
         foreach ($rows as $row) {
             $key = $row->product_id.'|'.$row->store_id;
             $g = $grouped[$key] ?? [
-                'product_id' => $row->product_id, 'product_code' => $row->product_code, 'product_name' => $row->product_name,
+                'product_id' => $row->product_id, 'product_code' => $row->product_code, 'product_name' => $row->product_name, 'unit' => $row->unit,
                 'category_id' => $row->category_id, 'category_name' => $row->category_name,
                 'store_id' => $row->store_id, 'store_code' => $row->store_code, 'store_name' => $row->store_name,
                 'on_hand' => '0.0000', 'reserved' => '0.0000', 'free_to_sell' => '0.0000', 'in_transit' => '0.0000',
@@ -111,14 +112,15 @@ class InventoryReport
                 continue;
             }
             $product = DB::table('products as p')->leftJoin('product_categories as c', 'c.id', '=', 'p.category_id')
+                ->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
                 ->where('p.id', $transitProductId)->where('p.organisation_id', $organisationId)
-                ->first(['p.code', 'p.name', 'p.reorder_point', 'p.category_id', 'c.name as category_name']);
+                ->first(['p.code', 'p.name', 'p.reorder_point', 'p.category_id', 'c.name as category_name', 'um.code as unit']);
             $store = DB::table('stores')->where('id', $transitStoreId)->first(['code', 'name', 'branch_id']);
             if (! $product || ! $store || ($categoryIds !== null && ! in_array($product->category_id, $categoryIds, true))) {
                 continue;
             }
             $grouped[$key] = [
-                'product_id' => $transitProductId, 'product_code' => $product->code, 'product_name' => $product->name,
+                'product_id' => $transitProductId, 'product_code' => $product->code, 'product_name' => $product->name, 'unit' => $product->unit,
                 'category_id' => $product->category_id, 'category_name' => $product->category_name,
                 'store_id' => $transitStoreId, 'store_code' => $store->code, 'store_name' => $store->name,
                 'on_hand' => '0.0000', 'reserved' => '0.0000', 'free_to_sell' => '0.0000', 'in_transit' => $qty,
@@ -161,10 +163,12 @@ class InventoryReport
             ->join('product_uoms as u', fn ($j) => $j->on('u.product_id', '=', 'l.product_id')->on('u.uom_id', '=', 'l.uom_id'))
             ->join('products as p', 'p.id', '=', 'l.product_id')
             ->leftJoin('goods_receipt_lines as g', 'g.purchase_order_line_id', '=', 'l.id')
+            // The pack each delivery arrived in, which may not be the pack ordered.
+            ->leftJoin('product_uoms as gu', fn ($j) => $j->on('gu.product_id', '=', 'g.product_id')->on('gu.uom_id', '=', 'g.uom_id'))
             ->where('p.organisation_id', $organisationId)
             ->whereIn('po.status', ['APPROVED', 'SENT', 'PARTIALLY_RECEIVED'])
             ->groupBy('l.id', 'l.product_id', 'po.branch_id', 'l.qty_ordered', 'u.factor_to_base')
-            ->selectRaw('l.product_id, po.branch_id, (l.qty_ordered - COALESCE(SUM(g.qty_accepted), 0)) * u.factor_to_base as outstanding_base')
+            ->selectRaw('l.product_id, po.branch_id, l.qty_ordered * u.factor_to_base - COALESCE(SUM(g.qty_accepted * gu.factor_to_base), 0) as outstanding_base')
             ->get();
 
         $out = [];

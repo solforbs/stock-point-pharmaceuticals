@@ -18,11 +18,14 @@ class GoodsReceipt extends Model
     protected $fillable = [
         'doc_number', 'purchase_order_id', 'supplier_id', 'branch_id', 'store_id',
         'status', 'is_emergency', 'received_by', 'received_at', 'delivery_note_number', 'verification_status',
+        'draft_payload', 'draft_revision',
     ];
 
     protected function casts(): array
     {
         return [
+            'draft_payload' => 'array',
+            'draft_revision' => 'integer',
             'is_emergency' => 'boolean',
             'received_at' => 'datetime',
         ];

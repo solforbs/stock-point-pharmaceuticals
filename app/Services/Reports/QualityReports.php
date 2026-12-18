@@ -14,16 +14,16 @@ class QualityReports
      */
     public function quarantineAgeing(ReportContext $ctx): array
     {
-        $rows = DB::table('product_batches as pb')->join('products as p', 'p.id', '=', 'pb.product_id')
+        $rows = DB::table('product_batches as pb')->join('products as p', 'p.id', '=', 'pb.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->join('stock_balances as b', 'b.batch_id', '=', 'pb.id')->join('stores as s', 's.id', '=', 'b.store_id')
             ->whereIn('b.store_id', $ctx->storeIds)->where('b.qty_on_hand', '>', 0)
             ->where(fn ($q) => $q->whereIn('pb.status', ['QUARANTINED', 'PENDING_QC', 'RECALLED']))
             ->orderBy('pb.updated_at')
-            ->get(['p.code', 'p.name', 'pb.batch_number', 'pb.expiry_date', 'pb.status', 's.code as store', 'b.qty_on_hand', 'pb.landed_unit_cost', 'pb.updated_at'])
-            ->map(fn ($r) => ['code' => $r->code, 'name' => $r->name, 'batch' => $r->batch_number, 'expiry_date' => $r->expiry_date, 'status' => $r->status, 'store' => $r->store,
+            ->get(['p.code', 'p.name', 'um.code as unit', 'pb.batch_number', 'pb.expiry_date', 'pb.status', 's.code as store', 'b.qty_on_hand', 'pb.landed_unit_cost', 'pb.updated_at'])
+            ->map(fn ($r) => ['code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'batch' => $r->batch_number, 'expiry_date' => $r->expiry_date, 'status' => $r->status, 'store' => $r->store,
                 'qty_base' => $this->d($r->qty_on_hand), 'value_at_cost' => bcmul($this->d($r->qty_on_hand), $this->d($r->landed_unit_cost), 4), 'since' => $r->updated_at, 'days_held' => (int) Carbon::parse($r->updated_at)->diffInDays(now())])->all();
 
-        return $this->result([$this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('batch', 'Batch'), $this->col('expiry_date', 'Expiry', 'date'), $this->col('status', 'Status'), $this->col('store', 'Store'), $this->col('qty_base', 'Qty', 'qty'), $this->col('value_at_cost', 'Value at cost', 'money'), $this->col('since', 'Since', 'datetime'), $this->col('days_held', 'Days held', 'int')], $rows, ['qty_base', 'value_at_cost']);
+        return $this->result([$this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('batch', 'Batch'), $this->col('expiry_date', 'Expiry', 'date'), $this->col('status', 'Status'), $this->col('store', 'Store'), $this->col('qty_base', 'Qty', 'qty'), $this->col('value_at_cost', 'Value at cost', 'money'), $this->col('since', 'Since', 'datetime'), $this->col('days_held', 'Days held', 'int')], $rows, ['qty_base', 'value_at_cost']);
     }
 
     /**

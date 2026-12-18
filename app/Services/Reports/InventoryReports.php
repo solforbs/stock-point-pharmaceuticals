@@ -23,25 +23,25 @@ class InventoryReports
         $uplift = bcmul(bcadd('1', bcdiv($handlingPct, '100', 6), 6), bcadd('1', bcdiv($marginPct, '100', 6), 6), 8);
 
         $rows = DB::table('stock_balances as b')
-            ->join('products as p', 'p.id', '=', 'b.product_id')
+            ->join('products as p', 'p.id', '=', 'b.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->join('stores as s', 's.id', '=', 'b.store_id')
             ->whereIn('b.store_id', $ctx->storeIds)
             ->when($ctx->filter('store_id'), fn ($q, $v) => $q->where('b.store_id', $v))
-            ->groupBy('b.product_id', 'p.code', 'p.name', 'p.default_price', 'b.store_id', 's.code')
+            ->groupBy('b.product_id', 'p.code', 'p.name', 'um.code', 'p.default_price', 'b.store_id', 's.code')
             ->havingRaw('SUM(b.qty_on_hand) <> 0')
-            ->selectRaw('p.code, p.name, s.code as store, SUM(b.qty_on_hand) as qty, SUM(b.qty_on_hand * b.wac) as value_cost, SUM(b.qty_on_hand) * p.default_price as value_retail')
+            ->selectRaw('p.code, p.name, um.code as unit, s.code as store, SUM(b.qty_on_hand) as qty, SUM(b.qty_on_hand * b.wac) as value_cost, SUM(b.qty_on_hand) * p.default_price as value_retail')
             ->orderBy('p.name')->orderBy('s.code')->get()
             ->map(function ($r) use ($uplift) {
                 // The product's saved price is its wholesale price; without one, its cost.
                 $purchase = $r->value_retail !== null ? $this->d($r->value_retail) : $this->d($r->value_cost);
 
-                return ['code' => $r->code, 'name' => $r->name, 'store' => $r->store, 'qty_base' => $this->d($r->qty), 'value_at_cost' => $this->d($r->value_cost), 'value_at_retail' => $purchase,
+                return ['code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'store' => $r->store, 'qty_base' => $this->d($r->qty), 'value_at_cost' => $this->d($r->value_cost), 'value_at_retail' => $purchase,
                     'estimated_sale_value' => bcadd(bcmul($purchase, $uplift, 6), '0', 4),
                     'wac' => bccomp($this->d($r->qty), '0', 4) !== 0 ? bcdiv($this->d($r->value_cost), $this->d($r->qty), 4) : '0.0000'];
             })->all();
 
         return $this->result([
-            $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('store', 'Store'), $this->col('qty_base', 'On hand (base)', 'qty'),
+            $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('store', 'Store'), $this->col('qty_base', 'On hand (base)', 'qty'),
             $this->col('wac', 'WAC', 'money'), $this->col('value_at_cost', 'Value at cost', 'money'), $this->col('value_at_retail', 'Value at wholesale', 'money'),
             $this->col('estimated_sale_value', 'Estimated sale value', 'money'),
         ], $rows, ['qty_base', 'value_at_cost', 'value_at_retail', 'estimated_sale_value']) + [
@@ -61,11 +61,11 @@ class InventoryReports
         $today = now()->toDateString();
         $rows = DB::table('stock_balances as b')
             ->join('product_batches as pb', 'pb.id', '=', 'b.batch_id')
-            ->join('products as p', 'p.id', '=', 'b.product_id')
+            ->join('products as p', 'p.id', '=', 'b.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->join('stores as s', 's.id', '=', 'b.store_id')
             ->whereIn('b.store_id', $ctx->storeIds)->where('b.qty_on_hand', '>', 0)
             ->orderBy('pb.expiry_date')
-            ->get(['p.code', 'p.name', 's.code as store', 'pb.batch_number', 'pb.expiry_date', 'pb.status', 'b.qty_on_hand', 'pb.landed_unit_cost'])
+            ->get(['p.code', 'p.name', 'um.code as unit', 's.code as store', 'pb.batch_number', 'pb.expiry_date', 'pb.status', 'b.qty_on_hand', 'pb.landed_unit_cost'])
             ->map(function ($r) use ($today) {
                 $days = (int) now()->startOfDay()->diffInDays(Carbon::parse($r->expiry_date), false);
                 $tier = match (true) {
@@ -76,12 +76,12 @@ class InventoryReports
                     default => 'OK',
                 };
 
-                return ['tier' => $tier, 'code' => $r->code, 'name' => $r->name, 'store' => $r->store, 'batch' => $r->batch_number, 'expiry_date' => $r->expiry_date, 'days_to_expiry' => $days,
+                return ['tier' => $tier, 'code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'store' => $r->store, 'batch' => $r->batch_number, 'expiry_date' => $r->expiry_date, 'days_to_expiry' => $days,
                     'status' => $r->status, 'qty_base' => $this->d($r->qty_on_hand), 'value_at_cost' => bcmul($this->d($r->qty_on_hand), $this->d($r->landed_unit_cost), 4)];
             })->filter(fn ($row) => $row['tier'] !== 'OK')->values()->all();
 
         $out = $this->result([
-            $this->col('tier', 'Tier'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('store', 'Store'), $this->col('batch', 'Batch'),
+            $this->col('tier', 'Tier'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('store', 'Store'), $this->col('batch', 'Batch'),
             $this->col('expiry_date', 'Expiry', 'date'), $this->col('days_to_expiry', 'Days', 'int'), $this->col('status', 'Status'), $this->col('qty_base', 'Qty (base)', 'qty'), $this->col('value_at_cost', 'Value at cost', 'money'),
         ], $rows, ['qty_base', 'value_at_cost']);
         foreach (['EXPIRED', 'CRITICAL_30', 'WARNING_90', 'WATCH_180'] as $tier) {
@@ -105,10 +105,10 @@ class InventoryReports
             ->where('s.branch_id', $ctx->branchId)->where('s.status', 'POSTED')
             ->groupBy('l.product_id')->selectRaw('l.product_id, MAX(s.posted_at) as last_sold')->pluck('last_sold', 'product_id');
 
-        $rows = DB::table('stock_balances as b')->join('products as p', 'p.id', '=', 'b.product_id')
+        $rows = DB::table('stock_balances as b')->join('products as p', 'p.id', '=', 'b.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
             ->whereIn('b.store_id', $ctx->storeIds)
-            ->groupBy('b.product_id', 'p.code', 'p.name')->havingRaw('SUM(b.qty_on_hand) > 0')
-            ->selectRaw('b.product_id, p.code, p.name, SUM(b.qty_on_hand) as qty, SUM(b.qty_on_hand * b.wac) as value')
+            ->groupBy('b.product_id', 'p.code', 'p.name', 'um.code')->havingRaw('SUM(b.qty_on_hand) > 0')
+            ->selectRaw('b.product_id, p.code, p.name, um.code as unit, SUM(b.qty_on_hand) as qty, SUM(b.qty_on_hand * b.wac) as value')
             ->orderBy('p.name')->get()
             ->map(function ($r) use ($sold, $lastSale, $ctx, $deadDays) {
                 $soldQty = $this->d($sold[$r->product_id] ?? 0);
@@ -122,12 +122,12 @@ class InventoryReports
                     default => 'SLOW',
                 };
 
-                return ['class' => $class, 'code' => $r->code, 'name' => $r->name, 'on_hand' => $this->d($r->qty), 'value_at_cost' => $this->d($r->value), 'sold_in_period' => $soldQty,
+                return ['class' => $class, 'code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'on_hand' => $this->d($r->qty), 'value_at_cost' => $this->d($r->value), 'sold_in_period' => $soldQty,
                     'days_of_stock' => $daysOfStock, 'last_sold' => $last, 'days_since_last_sale' => $daysSince];
             })->all();
 
         $out = $this->result([
-            $this->col('class', 'Class'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('on_hand', 'On hand', 'qty'), $this->col('value_at_cost', 'Value at cost', 'money'),
+            $this->col('class', 'Class'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('on_hand', 'On hand', 'qty'), $this->col('value_at_cost', 'Value at cost', 'money'),
             $this->col('sold_in_period', 'Sold in period', 'qty'), $this->col('days_of_stock', 'Days of stock', 'int'), $this->col('last_sold', 'Last sold', 'datetime'), $this->col('days_since_last_sale', 'Days since sale', 'int'),
         ], $rows, ['on_hand', 'value_at_cost', 'sold_in_period']);
         $out['totals']['dead_stock_value'] = array_reduce(array_filter($rows, fn ($r) => $r['class'] === 'DEAD'), fn ($c, $r) => bcadd($c, $r['value_at_cost'], 4), '0.0000');
@@ -208,12 +208,12 @@ class InventoryReports
      */
     public function negativeStock(ReportContext $ctx): array
     {
-        $rows = DB::table('stock_balances as b')->join('products as p', 'p.id', '=', 'b.product_id')->join('product_batches as pb', 'pb.id', '=', 'b.batch_id')->join('stores as s', 's.id', '=', 'b.store_id')
+        $rows = DB::table('stock_balances as b')->join('products as p', 'p.id', '=', 'b.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')->join('product_batches as pb', 'pb.id', '=', 'b.batch_id')->join('stores as s', 's.id', '=', 'b.store_id')
             ->whereIn('b.store_id', $ctx->storeIds)->where('b.qty_on_hand', '<', 0)
-            ->get(['p.code', 'p.name', 'pb.batch_number', 's.code as store', 'b.qty_on_hand', 'b.last_movement_at'])
-            ->map(fn ($r) => ['code' => $r->code, 'name' => $r->name, 'batch' => $r->batch_number, 'store' => $r->store, 'qty_on_hand' => $this->d($r->qty_on_hand), 'last_movement_at' => $r->last_movement_at])->all();
+            ->get(['p.code', 'p.name', 'um.code as unit', 'pb.batch_number', 's.code as store', 'b.qty_on_hand', 'b.last_movement_at'])
+            ->map(fn ($r) => ['code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'batch' => $r->batch_number, 'store' => $r->store, 'qty_on_hand' => $this->d($r->qty_on_hand), 'last_movement_at' => $r->last_movement_at])->all();
 
-        return $this->result([$this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('batch', 'Batch'), $this->col('store', 'Store'), $this->col('qty_on_hand', 'On hand', 'qty'), $this->col('last_movement_at', 'Last movement', 'datetime')], $rows);
+        return $this->result([$this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('batch', 'Batch'), $this->col('store', 'Store'), $this->col('qty_on_hand', 'On hand', 'qty'), $this->col('last_movement_at', 'Last movement', 'datetime')], $rows);
     }
 
     /**
@@ -225,12 +225,12 @@ class InventoryReports
             ->where('s.branch_id', $ctx->branchId)->where('s.status', 'POSTED')->whereBetween('s.posted_at', [$ctx->fromDateTime(), $ctx->toDateTime()]);
         $total = (clone $base)->count();
         $overrides = (clone $base)->where('a.fefo_overridden', true)
-            ->join('products as p', 'p.id', '=', 'l.product_id')->join('product_batches as pb', 'pb.id', '=', 'a.batch_id')->join('users as u', 'u.id', '=', 's.user_id')
+            ->join('products as p', 'p.id', '=', 'l.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')->join('product_batches as pb', 'pb.id', '=', 'a.batch_id')->join('users as u', 'u.id', '=', 's.user_id')
             ->orderByDesc('s.posted_at')
-            ->get(['s.doc_number', 's.posted_at', 'u.name as user', 'p.code', 'p.name', 'pb.batch_number', 'pb.expiry_date', 'a.qty_base', 'a.override_reason'])
-            ->map(fn ($r) => ['doc_number' => $r->doc_number, 'posted_at' => $r->posted_at, 'user' => $r->user, 'code' => $r->code, 'name' => $r->name, 'batch' => $r->batch_number, 'expiry_date' => $r->expiry_date, 'qty_base' => $this->d($r->qty_base), 'reason' => $r->override_reason])->all();
+            ->get(['s.doc_number', 's.posted_at', 'u.name as user', 'p.code', 'p.name', 'um.code as unit', 'pb.batch_number', 'pb.expiry_date', 'a.qty_base', 'a.override_reason'])
+            ->map(fn ($r) => ['doc_number' => $r->doc_number, 'posted_at' => $r->posted_at, 'user' => $r->user, 'code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'batch' => $r->batch_number, 'expiry_date' => $r->expiry_date, 'qty_base' => $this->d($r->qty_base), 'reason' => $r->override_reason])->all();
 
-        $out = $this->result([$this->col('doc_number', 'Sale'), $this->col('posted_at', 'Posted', 'datetime'), $this->col('user', 'User'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('batch', 'Batch chosen'), $this->col('expiry_date', 'Expiry', 'date'), $this->col('qty_base', 'Qty', 'qty'), $this->col('reason', 'Reason')], $overrides, ['qty_base']);
+        $out = $this->result([$this->col('doc_number', 'Sale'), $this->col('posted_at', 'Posted', 'datetime'), $this->col('user', 'User'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('unit', 'Unit'), $this->col('batch', 'Batch chosen'), $this->col('expiry_date', 'Expiry', 'date'), $this->col('qty_base', 'Qty', 'qty'), $this->col('reason', 'Reason')], $overrides, ['qty_base']);
         $out['totals']['allocations'] = $total;
         $out['totals']['overrides'] = count($overrides);
         $out['totals']['compliance_pct'] = $total > 0 ? number_format(($total - count($overrides)) / $total * 100, 2, '.', '') : null;

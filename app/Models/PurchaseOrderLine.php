@@ -52,9 +52,35 @@ class PurchaseOrderLine extends Model
      */
     public function qtyOutstanding(): string
     {
-        $accepted = $this->goodsReceiptLines()->sum('qty_accepted');
+        return bcsub((string) $this->qty_ordered, $this->qtyAccepted(), 4);
+    }
 
-        return bcsub((string) $this->qty_ordered, (string) $accepted, 4);
+    /**
+     * What has been accepted against this line, in the unit that was ordered.
+     * A delivery may be received (or corrected) in another pack of the same
+     * product, so those quantities are converted rather than added as they are.
+     *
+     * @param  iterable<GoodsReceiptLine>|null  $receiptLines  defaults to every receipt of this line
+     */
+    public function qtyAccepted(?iterable $receiptLines = null): string
+    {
+        $sameUnit = '0.0000';
+        $otherUnitsBase = '0.0000';
+        foreach ($receiptLines ?? $this->goodsReceiptLines()->get() as $receiptLine) {
+            if ($receiptLine->uom_id === $this->uom_id) {
+                $sameUnit = bcadd($sameUnit, (string) $receiptLine->qty_accepted, 4);
+            } else {
+                $otherUnitsBase = bcadd($otherUnitsBase, $receiptLine->qtyAcceptedBase(), 4);
+            }
+        }
+
+        if (bccomp($otherUnitsBase, '0', 4) === 0) {
+            return $sameUnit;
+        }
+
+        $factor = (string) (ProductUom::where('product_id', $this->product_id)->where('uom_id', $this->uom_id)->value('factor_to_base') ?? 1);
+
+        return bcadd($sameUnit, bcdiv($otherUnitsBase, $factor, 4), 4);
     }
 
     /**

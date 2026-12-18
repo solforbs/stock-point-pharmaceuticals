@@ -189,7 +189,7 @@ export function SearchPanel({
                                 : 'text-rose-700 font-semibold'
                             }
                           >
-                            {formatQty(row.free_to_sell)} free
+                            {formatQty(row.free_to_sell)} {product.base_uom?.code ?? ''} free
                           </span>
                           {row.nearest_expiry && (
                             <span className="text-slate-400"> · exp {formatDate(row.nearest_expiry)}</span>

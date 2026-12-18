@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { PdfDownloadButton } from '../../components/PdfDownloadButton'
 import { PoExcelButton } from './PoExcelButton'
@@ -10,12 +10,10 @@ import { StatusBadge } from '../../components/ui/StatusBadge'
 import { Field, PrimaryAction, Select } from '../../components/ui/primitives'
 import { apiGet, apiPost } from '../../lib/api'
 import { formatDate, formatDateTime } from '../../lib/format'
-import { useSuppliers } from '../../lib/hooks'
 import { usePermission } from '../../lib/permissions'
-import { toast } from '../../lib/toast'
 import type { Paginated, PurchaseOrder } from '../../lib/types'
-import { NewPurchaseOrderDrawer, type PoLine } from './NewPurchaseOrderDrawer'
 import { ImportPurchaseOrdersButton } from './PurchaseOrderImport'
+import { PurchaseOrderDraftDrawer } from './PurchaseOrderDraftDrawer'
 import { PurchaseOrderDrawer } from './PurchaseOrderDrawer'
 
 const STATUSES = ['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'SENT', 'PARTIALLY_RECEIVED', 'RECEIVED', 'CLOSED', 'CANCELLED']
@@ -24,14 +22,10 @@ export default function PurchaseOrdersPage() {
   const [params, setParams] = useSearchParams()
   const queryClient = useQueryClient()
   const canCreate = usePermission('po.create')
-  const suppliers = useSuppliers()
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(1)
-  const [creating, setCreating] = useState(!!params.get('supplier'))
-  const [supplierId, setSupplierId] = useState(params.get('supplier') ?? '')
-  const [expectedDate, setExpectedDate] = useState('')
-  const [transportCost, setTransportCost] = useState('')
-  const [lines, setLines] = useState<PoLine[]>([])
+  // The draft open in the form. New drafts are opened straight away, so no work is ever held only in the window.
+  const [draftId, setDraftId] = useState<string | null>(null)
   const selectedId = params.get('po')
 
   const list = useQuery({
@@ -40,49 +34,61 @@ export default function PurchaseOrdersPage() {
     placeholderData: (prev) => prev,
   })
 
-  const create = useMutation({
+  /** Opens a new draft with the next document number. Nothing typed is ever lost: it is saved as it goes. */
+  const startDraft = useMutation({
     meta: { silent: true },
-    mutationFn: () =>
-      apiPost<PurchaseOrder>('/api/purchase-orders', {
-        supplier_id: supplierId,
-        expected_date: expectedDate || null,
-        transport_cost: transportCost || '0',
-        lines: lines.map((l) => ({
-          product_id: l.product.id,
-          uom_id: l.uom_id,
-          qty_ordered: l.qty_ordered,
-          unit_price: l.unit_price,
-          trade_price: l.trade_price || null,
-          discount_pct: l.trade_price ? l.discount_pct || '0' : null,
-        })),
-      }),
+    mutationFn: (supplierId: string | null) => apiPost<PurchaseOrder>('/api/purchase-orders/drafts', { supplier_id: supplierId }),
     onSuccess: (po) => {
-      toast.success(`Purchase order ${po.doc_number} created`)
       queryClient.invalidateQueries({ queryKey: ['purchase-orders'] })
-      setCreating(false)
-      setLines([])
-      setTransportCost('')
-      setParams({ po: po.id })
+      setDraftId(po.id)
     },
   })
 
+  // A link from a supplier's page opens a draft already addressed to that supplier.
+  const openedFromSupplier = useRef(false)
+  useEffect(() => {
+    const supplier = params.get('supplier')
+    if (!supplier || openedFromSupplier.current) return
+    openedFromSupplier.current = true
+    startDraft.mutate(supplier)
+    setParams({})
+    // Runs once for the link that opened the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const columns: Column<PurchaseOrder>[] = [
-    { key: 'doc', header: 'Document', render: (po) => <span className="font-semibold tabular text-blue-600 font-mono">{po.doc_number}</span>, sortValue: (po) => po.doc_number },
+    {
+      key: 'doc',
+      header: 'Document',
+      render: (po) => (
+        <span className="inline-flex items-center gap-2">
+          <span className="font-semibold tabular text-blue-600 font-mono">{po.doc_number}</span>
+          {po.is_draft && <StatusBadge status="DRAFT" tone="amber" label="Draft" />}
+        </span>
+      ),
+      sortValue: (po) => po.doc_number,
+    },
     { key: 'supplier', header: 'Supplier', render: (po) => po.supplier?.name ?? '—', sortValue: (po) => po.supplier?.name ?? '' },
-    { key: 'status', header: 'Status', render: (po) => <StatusBadge status={po.status} /> },
-    { key: 'lines', header: 'Lines', align: 'right', render: (po) => <span className="tabular">{po.lines_count ?? '—'}</span> },
+    { key: 'status', header: 'Status', render: (po) => (po.is_draft ? <span className="text-xs text-slate-500">Not posted yet</span> : <StatusBadge status={po.status} />) },
+    {
+      key: 'lines',
+      header: 'Lines',
+      align: 'right',
+      render: (po) => <span className="tabular">{po.is_draft ? ((po.draft_payload?.lines as unknown[] | undefined)?.length ?? 0) : (po.lines_count ?? '—')}</span>,
+    },
     { key: 'expected', header: 'Expected', render: (po) => formatDate(po.expected_date), sortValue: (po) => po.expected_date ?? '' },
     { key: 'created', header: 'Created', render: (po) => formatDateTime(po.created_at), sortValue: (po) => po.created_at ?? '' },
     {
       key: 'actions',
       header: 'Download',
       align: 'right',
-      render: (po) => (
-        <span className="inline-flex gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-          <PdfDownloadButton url={`/api/purchase-orders/${po.id}/pdf`} filename={po.doc_number} label="PDF" />
-          <PoExcelButton id={po.id} docNumber={po.doc_number} />
-        </span>
-      ),
+      render: (po) =>
+        po.is_draft ? null : (
+          <span className="inline-flex gap-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+            <PdfDownloadButton url={`/api/purchase-orders/${po.id}/pdf`} filename={po.doc_number} label="PDF" />
+            <PoExcelButton id={po.id} docNumber={po.doc_number} />
+          </span>
+        ),
     },
   ]
 
@@ -96,7 +102,7 @@ export default function PurchaseOrdersPage() {
           canCreate ? (
             <div id="tour-po-new" className="flex items-center gap-2">
               <ImportPurchaseOrdersButton />
-              <PrimaryAction onClick={() => setCreating(true)}>
+              <PrimaryAction onClick={() => startDraft.mutate(null)} disabled={startDraft.isPending}>
                 New Purchase Order
               </PrimaryAction>
             </div>
@@ -123,29 +129,26 @@ export default function PurchaseOrdersPage() {
           isLoading={list.isLoading}
           error={list.error}
           onRetry={() => list.refetch()}
-          onRowClick={(po) => setParams({ po: po.id })}
-          selectedKey={selectedId}
+          onRowClick={(po) => (po.is_draft ? setDraftId(po.id) : setParams({ po: po.id }))}
+          selectedKey={draftId ?? selectedId}
           emptyTitle="No purchase orders match"
         />
         <Pagination page={list.data} onPage={setPage} />
       </div>
 
-      <NewPurchaseOrderDrawer
-        open={creating}
-        onClose={() => setCreating(false)}
-        suppliers={suppliers.data?.data ?? []}
-        supplierId={supplierId}
-        setSupplierId={setSupplierId}
-        expectedDate={expectedDate}
-        setExpectedDate={setExpectedDate}
-        transportCost={transportCost}
-        setTransportCost={setTransportCost}
-        lines={lines}
-        setLines={setLines}
-        onSubmit={() => create.mutate()}
-        isSubmitting={create.isPending}
-        error={create.error}
-      />
+      {draftId && (
+        <PurchaseOrderDraftDrawer
+          id={draftId}
+          onClose={() => {
+            setDraftId(null)
+            queryClient.invalidateQueries({ queryKey: ['purchase-orders'] })
+          }}
+          onPosted={(po) => {
+            setDraftId(null)
+            setParams({ po: po.id })
+          }}
+        />
+      )}
 
       <PurchaseOrderDrawer id={selectedId} onClose={() => setParams({})} />
     </Page>

@@ -1,4 +1,5 @@
 import { Pill, Trash2, Truck } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { ProductSearch } from '../../components/ProductSearch'
 import { Drawer } from '../../components/ui/Drawer'
 import { InlineError } from '../../components/ui/States'
@@ -44,6 +45,12 @@ export interface NewPurchaseOrderDrawerProps {
   /** Amending an approved or sent order: why, recorded in the audit log. Shown only when given. */
   reason?: string
   setReason?: (value: string) => void
+  /** A draft: its save state, shown beside the actions. */
+  status?: ReactNode
+  /** A draft: discards it. Shown only when given. */
+  onDiscard?: () => void
+  /** A draft: a notice above the form, such as a save conflict. */
+  notice?: ReactNode
 }
 
 export function NewPurchaseOrderDrawer({
@@ -66,6 +73,9 @@ export function NewPurchaseOrderDrawer({
   submitLabel = 'Create Purchase Order',
   reason = '',
   setReason,
+  status,
+  onDiscard,
+  notice,
 }: NewPurchaseOrderDrawerProps) {
   const validLines =
     lines.length > 0 &&
@@ -83,6 +93,7 @@ export function NewPurchaseOrderDrawer({
       width={920}
     >
       <div className="space-y-4">
+        {notice}
         {/* Section 1: Supplier & Delivery */}
         <FormSection
           title="Supplier & Delivery Schedule"
@@ -278,7 +289,14 @@ export function NewPurchaseOrderDrawer({
           submitLabel={submitLabel}
           isSubmitting={isSubmitting}
           disabled={!supplierId || !validLines || (!!setReason && reason.trim().length < 5)}
-        />
+          summary={status}
+        >
+          {onDiscard && (
+            <Button size="sm" variant="ghost" onClick={onDiscard} className="text-rose-600 hover:bg-rose-50">
+              Discard draft
+            </Button>
+          )}
+        </DrawerFooter>
       </div>
     </Drawer>
   )

@@ -82,7 +82,7 @@ export function PurchaseOrderDrawer({ id, onClose }: PurchaseOrderDrawerProps) {
   })
 
   function startEditing(p: PurchaseOrder) {
-    setSupplierId(p.supplier_id)
+    setSupplierId(p.supplier_id ?? '')
     setExpectedDate(p.expected_date ?? '')
     setTransportCost(Number(p.transport_cost ?? 0) > 0 ? String(Number(p.transport_cost)) : '')
     setLines(

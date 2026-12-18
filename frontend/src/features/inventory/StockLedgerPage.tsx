@@ -57,8 +57,8 @@ export default function StockLedgerPage() {
     { key: 'product', header: 'Product', render: (r) => r.product?.name ?? r.product_id.slice(0, 8) },
     { key: 'batch', header: 'Batch', render: (r) => <span className="tabular">{r.batch?.batch_number ?? r.batch_id.slice(0, 8)}</span> },
     { key: 'store', header: 'Store', render: (r) => r.store?.code ?? '—' },
-    { key: 'qty', header: 'Qty (base)', align: 'right', render: (r) => <QtyCell value={r.qty_base} className="font-semibold" />, sortValue: (r) => Number(r.qty_base) },
-    ...(running ? [{ key: 'balance', header: 'Running balance', align: 'right' as const, render: (r: LedgerRow) => <QtyCell value={r.running_balance} className="font-bold" /> }] : []),
+    { key: 'qty', header: 'Qty (base)', align: 'right', render: (r) => <QtyCell unit={r.product?.base_uom?.code} value={r.qty_base} className="font-semibold" />, sortValue: (r) => Number(r.qty_base) },
+    ...(running ? [{ key: 'balance', header: 'Running balance', align: 'right' as const, render: (r: LedgerRow) => <QtyCell unit={r.product?.base_uom?.code} value={r.running_balance} className="font-bold" /> }] : []),
     ...(showCost
       ? [
           { key: 'unit_cost', header: 'Unit cost', align: 'right' as const, render: (r: LedgerRow) => <MoneyCell value={r.unit_cost} /> },
