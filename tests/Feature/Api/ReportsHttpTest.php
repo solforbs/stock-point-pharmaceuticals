@@ -4,6 +4,7 @@ namespace Tests\Feature\Api;
 
 use App\Models\AuditLog;
 use App\Services\Reports\ReportCatalogue;
+use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\Sanctum;
 use Tests\Support\BuildsBlueprintWorld;
 use Tests\TestCase;
@@ -77,6 +78,49 @@ class ReportsHttpTest extends TestCase
         $kpi = $this->getJson('/api/reports/management.kpi_scorecard')->assertOk()->json('rows.0');
         $this->assertSame('500.0000', $kpi['ar_outstanding'], 'the credit sale is outstanding');
         $this->assertSame('100.00', $kpi['fefo_compliance_pct']);
+    }
+
+    public function test_top_products_gives_each_products_share_change_and_stock_cover(): void
+    {
+        $from = now()->subDays(9)->toDateString();
+        $to = now()->toDateString();
+
+        $report = $this->getJson("/api/reports/sales.top_products?from={$from}&to={$to}")->assertOk()->json();
+
+        $row = $report['rows'][0];
+        $this->assertSame(1, $row['rank']);
+        $this->assertSame('AMOX500', $row['code']);
+        $this->assertSame('A', $row['abc_class']);
+        $this->assertSame('1500.0000', $row['net_sales']);
+        $this->assertSame('100.00', $row['share_pct']);
+        $this->assertSame('100.00', $row['cumulative_pct']);
+        $this->assertSame('100.00', $row['basket_pct']);
+        $this->assertSame('1000.0000', $row['retail_net']);
+        $this->assertSame('500.0000', $row['wholesale_net']);
+        $this->assertSame('300.0000', $row['gross_profit']);
+        $this->assertSame('20.00', $row['sell_through_pct'], '600 sold, 2400 still on hand');
+        $this->assertSame(40, $row['days_of_stock'], '2400 on hand at 60 a day');
+        $this->assertSame('NEW', $row['trend']);
+        $this->assertNull($row['change_pct']);
+        $this->assertSame(2, $report['totals']['sales_count']);
+        $this->assertSame(now()->subDays(19)->toDateString(), $report['previous_from']);
+        $this->assertSame(now()->subDays(10)->toDateString(), $report['previous_to']);
+    }
+
+    public function test_top_products_compares_with_the_period_before(): void
+    {
+        DB::table('sales')->update(['posted_at' => now()->subDays(10)]);
+        $this->checkout([$this->saleLine('BOX', '1', '500.0000')], [['method' => 'CASH', 'amount' => '500.0000']]);
+        $from = now()->subDays(9)->toDateString();
+        $to = now()->toDateString();
+
+        $report = $this->getJson("/api/reports/sales.top_products?from={$from}&to={$to}")->assertOk()->json();
+
+        $this->assertSame('500.0000', $report['rows'][0]['net_sales']);
+        $this->assertSame('1500.0000', $report['rows'][0]['previous_net_sales']);
+        $this->assertSame('-66.67', $report['rows'][0]['change_pct']);
+        $this->assertSame('FALLING', $report['rows'][0]['trend']);
+        $this->assertSame(0, $report['totals']['stopped_selling']);
     }
 
     public function test_inventory_and_finance_reports_read_the_ledger_and_journals(): void

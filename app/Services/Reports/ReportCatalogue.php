@@ -43,6 +43,7 @@ class ReportCatalogue
             'sales.daily_summary' => $def('Daily sales summary', 'sales', $sales('dailySummary'), $view, [], 'Per day, with the retail / wholesale / dispensing split, discounts, tax and gross profit.'),
             'sales.by_customer' => $def('Sales by customer', 'sales', $sales('byCustomer'), $view, [], 'Net sales, cost and margin per customer.'),
             'sales.by_product' => $def('Sales by product', 'sales', $sales('byProduct'), $view, ['category_id'], 'Quantity, net sales, cost and margin per product.'),
+            'sales.top_products' => $def('Top selling products', 'sales', $sales('topProducts'), $view, ['category_id'], 'Best sellers ranked with share of sales, ABC class, change on the previous period and stock cover.'),
             'sales.by_cashier' => $def('Sales by cashier / rep', 'sales', $sales('byCashier'), $view, [], 'Transactions, net sales and discounts given per user.'),
             'sales.hourly_profile' => $def('Hourly sales profile', 'sales', $sales('hourlyProfile'), $view, [], 'Transactions and net sales by hour of day.'),
             'sales.discount_analysis' => $def('Discount analysis', 'sales', $sales('discountAnalysis'), $view, [], 'Discounts by user and product, with how many needed approval.'),

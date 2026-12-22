@@ -133,6 +133,7 @@ export const NAV_ITEMS: NavItem[] = [
     children: [
       { key: 'catalogue', label: 'Report Catalogue', path: '/reports/catalogue' },
       { key: 'analytics', label: 'Analytics', path: '/reports/analytics' },
+      { key: 'top-products', label: 'Top Selling Products', path: '/reports/top-products' },
       { key: 'scheduled', label: 'Scheduled Reports', path: '/reports/scheduled' },
       { key: 'inbox', label: 'Report Inbox', path: '/reports/inbox' },
     ],

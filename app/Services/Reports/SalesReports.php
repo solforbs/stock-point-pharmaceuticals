@@ -3,6 +3,7 @@
 namespace App\Services\Reports;
 
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 class SalesReports
@@ -100,6 +101,100 @@ class SalesReports
             $this->col('net_sales', 'Net sales', 'money'), $this->col('discounts', 'Discounts', 'money'), $this->col('cogs', 'COGS', 'money'),
             $this->col('gross_profit', 'Gross profit', 'money'), $this->col('margin_pct', 'Margin %', 'pct'),
         ], $rows, ['qty_sold', 'qty_bonus', 'net_sales', 'discounts', 'cogs', 'gross_profit']);
+    }
+
+    /**
+     * Best sellers ranked by net sales, each with its share of sales, ABC class,
+     * change against the period of equal length just before, and stock cover.
+     * Stock figures are what is on hand now, not as at the end date.
+     *
+     * @return array<string, mixed>
+     */
+    public function topProducts(ReportContext $ctx): array
+    {
+        $previousTo = Carbon::parse($ctx->from)->subDay();
+        $previousCtx = new ReportContext($ctx->organisationId, $ctx->branchId, $previousTo->copy()->subDays($ctx->days() - 1)->toDateString(), $previousTo->toDateString(), $ctx->filters);
+
+        $sold = $this->productLines($ctx)
+            ->join('products as p', 'p.id', '=', 'l.product_id')->leftJoin('units_of_measure as um', 'um.id', '=', 'p.base_uom_id')
+            ->leftJoin('product_categories as pc', 'pc.id', '=', 'p.category_id')
+            ->groupBy('l.product_id', 'p.code', 'p.name', 'um.code', 'pc.name')
+            ->selectRaw('l.product_id, p.code, p.name, um.code as unit, pc.name as category, COUNT(DISTINCT s.id) as transactions, SUM(CASE WHEN l.is_bonus = 0 THEN l.qty_base ELSE 0 END) as qty_sold, SUM(l.line_total - l.tax_amount) as net, SUM(l.line_cost) as cost')
+            ->selectRaw('SUM(CASE WHEN s.sale_mode = "RETAIL" THEN l.line_total - l.tax_amount ELSE 0 END) as retail_net, SUM(CASE WHEN s.sale_mode = "WHOLESALE" THEN l.line_total - l.tax_amount ELSE 0 END) as wholesale_net, SUM(CASE WHEN s.sale_mode = "DISPENSING" THEN l.line_total - l.tax_amount ELSE 0 END) as dispensing_net')
+            ->orderByDesc('net')->orderBy('p.name')->get();
+
+        $previous = $this->productLines($previousCtx)
+            ->groupBy('l.product_id')->selectRaw('l.product_id, SUM(l.line_total - l.tax_amount) as net')->pluck('net', 'product_id');
+
+        $onHand = DB::table('stock_balances')->whereIn('store_id', $ctx->storeIds)
+            ->groupBy('product_id')->selectRaw('product_id, SUM(qty_on_hand) as qty')->pluck('qty', 'product_id');
+
+        $totalNet = $this->d($sold->sum('net'));
+        $totalProfit = bcsub($totalNet, $this->d($sold->sum('cost')), 4);
+        $saleCount = $this->productLines($ctx)->distinct()->count('s.id');
+
+        $rows = [];
+        $running = '0.0000';
+        foreach ($sold as $r) {
+            $net = $this->d($r->net);
+            // The class is set by where the product starts, so the one that crosses 80% is still an A.
+            $startsAt = (float) ($this->pct($running, $totalNet) ?? 0);
+            $running = bcadd($running, $net, 4);
+            $previousNet = $this->d($previous[$r->product_id] ?? 0);
+            $change = bccomp($previousNet, '0', 4) > 0 ? $this->pct(bcsub($net, $previousNet, 4), $previousNet) : null;
+            $qty = $this->d($r->qty_sold);
+            $stock = $this->d($onHand[$r->product_id] ?? 0);
+            $perDay = bcdiv($qty, (string) $ctx->days(), 6);
+
+            $row = $this->withMargin([
+                'rank' => count($rows) + 1, 'product_id' => $r->product_id, 'code' => $r->code, 'name' => $r->name, 'unit' => $r->unit, 'category' => $r->category,
+                'abc_class' => $startsAt < 80 ? 'A' : ($startsAt < 95 ? 'B' : 'C'),
+                'qty_sold' => $qty, 'transactions' => (int) $r->transactions, 'net_sales' => $net, 'cogs' => $this->d($r->cost),
+                'share_pct' => $this->pct($net, $totalNet), 'cumulative_pct' => $this->pct($running, $totalNet),
+                'basket_pct' => $this->pct((string) $r->transactions, (string) $saleCount),
+                'previous_net_sales' => $previousNet, 'change_pct' => $change,
+                'trend' => match (true) {
+                    $change === null => 'NEW',
+                    (float) $change >= 10 => 'RISING',
+                    (float) $change <= -10 => 'FALLING',
+                    default => 'STEADY',
+                },
+                'on_hand' => $stock,
+                'sell_through_pct' => $this->pct($qty, bcadd($qty, $stock, 4)),
+                'days_of_stock' => bccomp($perDay, '0', 6) > 0 ? (int) round((float) bcdiv($stock, $perDay, 2)) : null,
+                'retail_net' => $this->d($r->retail_net), 'wholesale_net' => $this->d($r->wholesale_net), 'dispensing_net' => $this->d($r->dispensing_net),
+            ]);
+            $row['profit_share_pct'] = $this->pct($row['gross_profit'], $totalProfit);
+            $rows[] = $row;
+        }
+
+        $out = $this->result([
+            $this->col('rank', 'Rank', 'int'), $this->col('code', 'Code'), $this->col('name', 'Product'), $this->col('category', 'Category'), $this->col('abc_class', 'ABC'),
+            $this->col('qty_sold', 'Qty sold (base)', 'qty'), $this->col('unit', 'Unit'), $this->col('transactions', 'Sales', 'int'), $this->col('basket_pct', 'In % of sales', 'pct'),
+            $this->col('net_sales', 'Net sales', 'money'), $this->col('share_pct', 'Share %', 'pct'), $this->col('cumulative_pct', 'Cumulative %', 'pct'),
+            $this->col('previous_net_sales', 'Previous period', 'money'), $this->col('change_pct', 'Change %', 'pct'),
+            $this->col('gross_profit', 'Gross profit', 'money'), $this->col('margin_pct', 'Margin %', 'pct'),
+            $this->col('on_hand', 'On hand', 'qty'), $this->col('sell_through_pct', 'Sell-through %', 'pct'), $this->col('days_of_stock', 'Days of stock', 'int'),
+        ], $rows, ['net_sales', 'previous_net_sales', 'gross_profit']);
+
+        $previousTotal = $this->d($previous->sum());
+        $out['totals']['sales_count'] = $saleCount;
+        $out['totals']['change_pct'] = bccomp($previousTotal, '0', 4) > 0 ? $this->pct(bcsub($totalNet, $previousTotal, 4), $previousTotal) : null;
+        $out['totals']['margin_pct'] = $this->pct($totalProfit, $totalNet);
+        // Products that sold in the previous period and not at all in this one.
+        $out['totals']['stopped_selling'] = $previous->keys()->diff($sold->pluck('product_id'))->count();
+        $out['previous_from'] = $previousCtx->from;
+        $out['previous_to'] = $previousCtx->to;
+
+        return $out;
+    }
+
+    /** Sale lines of posted sales, narrowed to the chosen category. */
+    private function productLines(ReportContext $ctx): Builder
+    {
+        return $this->saleLines($ctx)->when($ctx->filter('category_id'), fn (Builder $q, $category) => $q->whereIn(
+            'l.product_id', DB::table('products')->where('category_id', $category)->select('id')
+        ));
     }
 
     /**

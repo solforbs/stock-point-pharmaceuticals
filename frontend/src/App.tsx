@@ -96,6 +96,7 @@ const TrainingPage = lazy(() => import('./features/people/training/TrainingPage'
 const TrainingModulePage = lazy(() => import('./features/people/training/TrainingModulePage'))
 const ReportsPage = lazy(() => import('./features/reports/ReportsPage'))
 const AnalyticsPage = lazy(() => import('./features/reports/AnalyticsPage'))
+const TopProductsPage = lazy(() => import('./features/reports/TopProductsPage'))
 const ScheduledReportsPage = lazy(() => import('./features/reports/ScheduledReportsPage'))
 const ReportInboxPage = lazy(() => import('./features/reports/ReportInboxPage'))
 
@@ -261,6 +262,7 @@ function App() {
             <Route path="/training/:moduleKey" element={<TrainingModulePage />} />
             <Route path="/people/training" element={<Navigate to="/training" replace />} />
             <Route path="/reports/analytics" element={<AnalyticsPage />} />
+            <Route path="/reports/top-products" element={<TopProductsPage />} />
             <Route path="/reports/scheduled" element={<ScheduledReportsPage />} />
             <Route path="/reports/inbox" element={<ReportInboxPage />} />
             <Route path="/admin/pricing-rules" element={<PricingRulesPage />} />
